@@ -18,7 +18,11 @@ const configs: Record<string, MultiviewConfig> = {
   "tripo3d/h3.1/multiview-to-3d": { input: "array", required: ["front"], min: 2, order: ["front", "left", "back", "right"] },
 };
 
+/** Local Hunyuan3D multiview models (`local3d/<id>-multiview`): a front view and any of the others. */
+const localHunyuan: MultiviewConfig = { input: "named", required: ["front"], min: 1, order: ["front", "left", "back", "right"] };
+
 export function multiviewConfig(model: string): MultiviewConfig | undefined {
+  if (model.startsWith("local3d/") && model.endsWith("-multiview")) return localHunyuan;
   return Object.hasOwn(configs, model) ? configs[model] : undefined;
 }
 export function isMultiview(model: string) {

@@ -364,15 +364,23 @@ ipcMain.handle('video:stitch', async (event, runId, input) => {
   }
 });
 ipcMain.on('video:cancel', (event, runId) => { if (trusted(event) && typeof runId === 'string') ffmpeg().cancel(runId); });
-// Local 3D generation. The app asks before installing (components/local3d-settings.tsx); the renderer only names a model and passes a picture.
+// Local 3D generation. The app asks before installing (components/local3d-settings.tsx); the renderer only names a model (or a Hugging Face repo and folder) and passes pictures and bounded settings.
 ipcMain.handle('local3d:status', (event) => { if (!trusted(event)) throw new Error('Untrusted sender'); return local3d().status(); });
-ipcMain.handle('local3d:install', (event, id) => { if (!trusted(event)) throw new Error('Untrusted sender'); return typeof id === 'string' && local3d().install(id); });
+ipcMain.handle('local3d:install', async (event, request) => {
+  if (!trusted(event)) throw new Error('Untrusted sender');
+  const custom = request && typeof request === 'object' && typeof request.repo === 'string' && typeof request.subfolder === 'string' ? { repo: request.repo, subfolder: request.subfolder } : undefined;
+  if (typeof request !== 'string' && !custom) return false;
+  try { return await local3d().install(custom ?? request); } catch (cause) { return { error: cause instanceof Error ? cause.message : 'Could not start the download.' }; }
+});
+// Hunyuan3D models of a Hugging Face repository; only text goes in, and the main process does every request.
+ipcMain.handle('local3d:search', async (event, query) => { if (!trusted(event)) throw new Error('Untrusted sender'); try { return { result: await local3d().search(query) }; } catch (cause) { return { error: cause instanceof Error ? cause.message : 'Could not reach Hugging Face.' }; } });
+ipcMain.handle('local3d:variants', async (event, repo) => { if (!trusted(event)) throw new Error('Untrusted sender'); try { return { result: await local3d().variants(repo) }; } catch (cause) { return { error: cause instanceof Error ? cause.message : 'Could not reach Hugging Face.' }; } });
 ipcMain.handle('local3d:cancelInstall', async (event, id) => { if (!trusted(event)) throw new Error('Untrusted sender'); if (id === undefined || typeof id === 'string') await local3d().cancelInstall(id); });
 ipcMain.handle('local3d:remove', (event, id) => { if (!trusted(event)) throw new Error('Untrusted sender'); return typeof id === 'string' && local3d().remove(id); });
 ipcMain.handle('local3d:generate', async (event, runId, input) => {
   if (!trusted(event)) throw new Error('Untrusted sender');
   try {
-    return { model: await local3d().generate(runId, input, (progress) => { if (!event.sender.isDestroyed()) event.sender.send('local3d:progress', { runId, ...progress }); }) };
+    return await local3d().generate(runId, input, (progress) => { if (!event.sender.isDestroyed()) event.sender.send('local3d:progress', { runId, ...progress }); });
   } catch (cause) {
     return { error: cause instanceof Error && cause.name !== 'AbortError' ? cause.message : 'Stopped.' };
   }

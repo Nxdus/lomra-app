@@ -4,6 +4,7 @@ import { useState } from "react";
 import { DownloadIcon, PauseIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { HunyuanIcon } from "@/components/hunyuan-icon";
+import { Local3dHuggingFace, type Local3dRequest } from "@/components/local3d-huggingface";
 import { LocalModelRow } from "@/components/local-model-row";
 import { TripoIcon } from "@/components/tripo-icon";
 import { DownloadDialog } from "@/components/ui/download-dialog";
@@ -15,7 +16,7 @@ import type { Local3dModel } from "@/lib/desktop";
 
 const stageLabel = { download: "Downloading", python: "Setting up Python", packages: "Installing libraries", model: "Downloading model" } as const;
 
-/** Settings → Local models: image-to-3D models (Hunyuan3D, TripoSR) that run on this computer. */
+/** Settings → Local models: image-to-3D models (Hunyuan3D, TripoSR, Hunyuan3D models from Hugging Face) that run on this computer. */
 export function Local3dSettings() {
   const { status, install, cancel, remove } = useLocal3d();
   const [confirming, setConfirming] = useState<Local3dModel | null>(null);
@@ -29,7 +30,7 @@ export function Local3dSettings() {
   const statusLabel = status === undefined ? "Checking…" : status === null ? "Desktop app required"
     : !status.supported ? "Unavailable" : job ? `Downloading…${queued.length ? ` ${queued.length} queued` : ""}` : hasInstalledModel ? "Ready" : "No models installed";
 
-  async function start(request: string) {
+  async function start(request: Local3dRequest) {
     setStarting(true);
     try {
       if (!await install(request)) throw new Error("Could not start the download.");
@@ -106,6 +107,7 @@ export function Local3dSettings() {
         })}
       </ul>
       {status.error && <p role="alert" className="whitespace-pre-line text-xs text-destructive">{status.error}</p>}
+      <Local3dHuggingFace status={status} onDownload={start} />
     </>}
   </section>;
 }

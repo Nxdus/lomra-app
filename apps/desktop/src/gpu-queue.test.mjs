@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { partFile } from './download.mjs';
@@ -167,7 +167,7 @@ function fakeEngine() {
   const spawnProcess = (command, args) => {
     const proc = Object.assign(new EventEmitter(), { pid: procs.length + 1, stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false, kill() { proc.killed = true; } });
     proc.exit = (code) => {
-      if (code === 0) writeFileSync(command.endsWith('python.exe') ? args[5] : args[args.indexOf('-o') + 1], 'result');
+      if (code === 0) writeFileSync(command.endsWith('python.exe') ? JSON.parse(readFileSync(args[3], 'utf8')).out : args[args.indexOf('-o') + 1], 'result');
       proc.gone = true;
       proc.emit('exit', code);
     };
@@ -198,7 +198,7 @@ test('local pictures and local 3D never overlap through one queue, and each run 
   await tick();
   expect(procs.map((proc) => proc.what)).toEqual(['sd', '3d']);
   procs[1].exit(0);
-  expect(await b).toStartWith('data:model/gltf-binary');
+  expect((await b).model).toStartWith('data:model/gltf-binary');
   await until(() => procs.length === 3);
   procs[2].exit(0);
   await c;
@@ -228,7 +228,7 @@ test('cancelling a running picture starts the waiting 3D run only after its proc
   expect(await a).toBe('Stopped.');
   await until(() => procs.length === 2);
   procs[1].exit(0);
-  expect(await b).toStartWith('data:model');
+  expect((await b).model).toStartWith('data:model');
   expect(procs.some((proc) => proc.overlap)).toBe(false);
 });
 
@@ -267,7 +267,7 @@ test('real processes: a killed run is gone before the next one starts', async ()
   const spawnProcess = (_command, args) => {
     overlaps.push(pids.filter(alive).length);
     // The first one runs until it is killed; the others write their result and end.
-    const out = args.includes('-o') ? args[args.indexOf('-o') + 1] : args[5];
+    const out = args.includes('-o') ? args[args.indexOf('-o') + 1] : JSON.parse(readFileSync(args[3], 'utf8')).out;
     const code = pids.length ? `require('fs').writeFileSync(process.argv[1], 'result')` : 'setInterval(() => {}, 1000)';
     const proc = spawn(process.execPath, ['-e', code, out], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     pids.push(proc.pid);
@@ -282,7 +282,7 @@ test('real processes: a killed run is gone before the next one starts', async ()
   expect(alive(pids[0])).toBe(true);
   sd.cancel(id(1));
   expect(await a).toBe('Stopped.');
-  expect(await b).toStartWith('data:model');
+  expect((await b).model).toStartWith('data:model');
   expect((await c).image).toStartWith('data:image');
   expect(overlaps).toEqual([0, 0, 0]);
 }, 20_000);

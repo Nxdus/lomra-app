@@ -44,6 +44,14 @@ export const local3dDownloads = [
 const hunyuanWeight = (repo, revision, file, sha256, bytes) => ({ path: `${repo}/${file}`, url: `https://huggingface.co/${repo}/resolve/${revision}/${file}`, sha256, bytes });
 const miniRevision = 'f90a0f7df7d5e6f71109cf333f6a95a0ae3194a6';
 const fullRevision = '9cd649ba6913f7a852e3286bad86bfa9a2d83dcf';
+const multiviewRevision = '3a761b539b29fe4ff64714813aa9560fd66f5de0';
+const v21Revision = '0b94677654c57bb9a6b6845cd7b704ccf551d327';
+
+/** The FlashVDM decoder of Hunyuan3D 2, which the 2 Multiview model also uses (hy3dgen looks for it under `tencent/Hunyuan3D-2`). */
+const fullTurboVae = [
+  hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-vae-v2-0-turbo/config.yaml', '91355c5acc412149996d19dbe46040d10fab888efd8bb910c76bad3a550f6ceb', 336),
+  hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-vae-v2-0-turbo/model.fp16.safetensors', '66b7af697118db2de00c22f63a385c75f9049709739281971837af9e4ce31cb4', 407410402),
+];
 
 /** TripoSR (VAST-AI-Research, MIT) code at a fixed commit; it has no installer, so it is unpacked and put on `PYTHONPATH`. */
 const triposrCommit = '107cefdc244c39106fa830359024f6a2f1c78871';
@@ -52,15 +60,37 @@ const dinoRevision = 'f205d5d8e640a89a2b8ef0369670dfc37cc07fc2';
 
 const hunyuanLicense = 'Tencent Hunyuan Community License, which does not cover the EU, UK and South Korea';
 
+/** Few-step (turbo) Hunyuan models need 5 steps; the others use the 30 of Tencent's own app. */
+export const turboDefaults = { steps: 5, guidance: 5 };
+export const hunyuanDefaults = { steps: 30, guidance: 5 };
+
+/**
+ * What a run may change, checked in the main process (`local3dSettings` in `local3d.mjs`) and mirrored in the renderer
+ * (`lib/local3d-settings.ts`). `detail` is the grid the surface is read from (octree resolution for Hunyuan, marching
+ * cubes for TripoSR); `faces` caps the triangles of a Hunyuan mesh; `background: false` keeps the picture as it is.
+ */
+export const local3dRanges = {
+  seed: { min: 0, max: 2147483647, whole: true },
+  steps: { min: 1, max: 100, whole: true },
+  guidance: { min: 0, max: 15, whole: false },
+  faces: { min: 1000, max: 500000, whole: true },
+};
+export const local3dDetails = [128, 256, 384, 512];
+export const local3dDefaultDetail = 256;
+export const local3dDefaultFaces = 40000;
+
 /**
  * Models the user can install. `kind` picks the worker code. `weights` paths are relative to the models folder, laid out the
- * way `HY3DGEN_MODELS` expects for the Hunyuan models. `needs` is video memory in MiB, checked before installing.
+ * way `HY3DGEN_MODELS` expects for the Hunyuan models; a file several models list (a shared decoder) stays until the last
+ * of them is removed. `needs` is video memory in MiB, checked before installing. For Hunyuan models, `variant` and
+ * `checkpoint` name the weights file (`model.fp16.safetensors`), `flashvdm` turns on the fast decoder, and a `multiview`
+ * model takes front, left, back and right pictures (its id ends in `-multiview`, which the renderer reads).
  */
 export const local3dModels = [
   {
-    id: 'hunyuan-2mini', name: 'Hunyuan3D 2 Mini', quality: 'Balanced', default: true, kind: 'hunyuan', folder: 'tencent/Hunyuan3D-2mini', needs: 6000,
+    id: 'hunyuan-2mini', name: 'Hunyuan3D 2 Mini', quality: 'Balanced', default: true, kind: 'hunyuan', needs: 6000,
     note: 'Clean shapes without color.', license: hunyuanLicense,
-    repo: 'tencent/Hunyuan3D-2mini', subfolder: 'hunyuan3d-dit-v2-mini-turbo',
+    repo: 'tencent/Hunyuan3D-2mini', subfolder: 'hunyuan3d-dit-v2-mini-turbo', variant: 'fp16', checkpoint: 'safetensors', flashvdm: true, defaults: turboDefaults,
     weights: [
       hunyuanWeight('tencent/Hunyuan3D-2mini', miniRevision, 'hunyuan3d-dit-v2-mini-turbo/config.yaml', 'be28205844da01bd5d3c5ba5160f5886fb9765d542483f9d12bda8f17324db5e', 1664),
       hunyuanWeight('tencent/Hunyuan3D-2mini', miniRevision, 'hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors', 'bdbcef30dd0149a281e17d5b5b1fdad1122c904e098a42f3100e04e03c247bc4', 3822584202),
@@ -69,14 +99,33 @@ export const local3dModels = [
     ],
   },
   {
-    id: 'hunyuan-2', name: 'Hunyuan3D 2', quality: 'Best detail', kind: 'hunyuan', folder: 'tencent/Hunyuan3D-2', needs: 8000,
+    id: 'hunyuan-2', name: 'Hunyuan3D 2', quality: 'Best detail', kind: 'hunyuan', needs: 8000,
     note: 'Sharper shapes than Mini, without color. Needs about 8 GB of graphics memory.', license: hunyuanLicense,
-    repo: 'tencent/Hunyuan3D-2', subfolder: 'hunyuan3d-dit-v2-0-turbo',
+    repo: 'tencent/Hunyuan3D-2', subfolder: 'hunyuan3d-dit-v2-0-turbo', variant: 'fp16', checkpoint: 'safetensors', flashvdm: true, defaults: turboDefaults,
     weights: [
       hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-dit-v2-0-turbo/config.yaml', '4712421fe32d57c678be3be2b608acdb8871985f0b81646a883d136abc63feb7', 1663),
       hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-dit-v2-0-turbo/model.fp16.safetensors', '5ee5a81e4df08a1c65b79910bf5b145a90376e526794f4607a4d5d068d62f269', 4930777530),
-      hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-vae-v2-0-turbo/config.yaml', '91355c5acc412149996d19dbe46040d10fab888efd8bb910c76bad3a550f6ceb', 336),
-      hunyuanWeight('tencent/Hunyuan3D-2', fullRevision, 'hunyuan3d-vae-v2-0-turbo/model.fp16.safetensors', '66b7af697118db2de00c22f63a385c75f9049709739281971837af9e4ce31cb4', 407410402),
+      ...fullTurboVae,
+    ],
+  },
+  {
+    id: 'hunyuan-2mv-multiview', name: 'Hunyuan3D 2 Multiview', quality: 'Multiview', kind: 'hunyuan', needs: 8000, multiview: true,
+    note: 'Shapes from up to four pictures of one object (front, left, back, right), without color. Needs about 8 GB of graphics memory.', license: hunyuanLicense,
+    repo: 'tencent/Hunyuan3D-2mv', subfolder: 'hunyuan3d-dit-v2-mv-turbo', variant: 'fp16', checkpoint: 'safetensors', flashvdm: true, defaults: turboDefaults,
+    weights: [
+      hunyuanWeight('tencent/Hunyuan3D-2mv', multiviewRevision, 'hunyuan3d-dit-v2-mv-turbo/config.yaml', '4d9d7b21dd0669efd0a8da6024ecce28619b45a4ca5f3ea1394a54b3d38698f5', 1667),
+      hunyuanWeight('tencent/Hunyuan3D-2mv', multiviewRevision, 'hunyuan3d-dit-v2-mv-turbo/model.fp16.safetensors', '172d7a989b99f66af760da0080d8c6f6350c72609536cf0c55b87a4afa574e45', 4930777530),
+      ...fullTurboVae,
+    ],
+  },
+  {
+    // Tencent publishes 2.1 as a PyTorch checkpoint only. It is pinned by SHA-256, so the restricted `torch.load` reads a known file.
+    id: 'hunyuan-2-1', name: 'Hunyuan3D 2.1', quality: 'Highest detail', kind: 'hunyuan', needs: 10000,
+    note: 'The newest and most detailed shapes, without color. Slower; needs about 10 GB of graphics memory.', license: 'Tencent Hunyuan 3D 2.1 Community License, which does not cover the EU, UK and South Korea',
+    repo: 'tencent/Hunyuan3D-2.1', subfolder: 'hunyuan3d-dit-v2-1', variant: 'fp16', checkpoint: 'ckpt', flashvdm: false, defaults: hunyuanDefaults,
+    weights: [
+      hunyuanWeight('tencent/Hunyuan3D-2.1', v21Revision, 'hunyuan3d-dit-v2-1/config.yaml', 'a9e9b66f0163a9b827d730633ac88f47fcc8e3071dcbb9ee12d88ef7537c5c6e', 2078),
+      hunyuanWeight('tencent/Hunyuan3D-2.1', v21Revision, 'hunyuan3d-dit-v2-1/model.fp16.ckpt', '6b519fc7242f78e9b5f47ea4d55668fe3d944a2d27332f4ca68d29a6ff603f5e', 7366389768),
     ],
   },
   {
@@ -94,4 +143,18 @@ export const local3dModels = [
   },
 ];
 
-export const defaultLocal3dModel = local3dModels.find((model) => model.default).id;
+/**
+ * The classes a Hunyuan `config.yaml` may name. hy3dgen imports whatever a config's `target` says, so a config from a
+ * Hugging Face repository is refused (here and again in the worker) unless it names only these. Hunyuan3D 2.1 writes
+ * `hy3dshape.…`, which hy3dgen reads as `hy3dgen.shapegen.…`.
+ */
+export const hunyuanTargets = [
+  'models.Hunyuan3DDiT', 'models.denoisers.Hunyuan3DDiT', 'models.denoisers.hunyuan3ddit.Hunyuan3DDiT', 'models.denoisers.hunyuandit.HunYuanDiTPlain',
+  'models.ShapeVAE', 'models.autoencoders.ShapeVAE',
+  'models.SingleImageEncoder', 'models.DualImageEncoder', 'models.conditioner.SingleImageEncoder', 'models.conditioner.DualImageEncoder',
+  'schedulers.FlowMatchEulerDiscreteScheduler', 'schedulers.ConsistencyFlowMatchEulerDiscreteScheduler',
+  'preprocessors.ImageProcessorV2', 'preprocessors.MVImageProcessorV2',
+  'pipelines.Hunyuan3DDiTPipeline', 'pipelines.Hunyuan3DDiTFlowMatchingPipeline',
+].map((name) => `hy3dgen.shapegen.${name}`);
+
+export const defaultLocal3dModel =local3dModels.find((model) => model.default).id;

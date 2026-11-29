@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('lomra', {
   local3d: {
     status: () => ipcRenderer.invoke('local3d:status'),
     install: (id) => ipcRenderer.invoke('local3d:install', id),
+    search: (query) => ipcRenderer.invoke('local3d:search', query),
+    variants: (repo) => ipcRenderer.invoke('local3d:variants', repo),
     cancelInstall: (id) => ipcRenderer.invoke('local3d:cancelInstall', id),
     remove: (id) => ipcRenderer.invoke('local3d:remove', id),
     generate: (runId, input) => ipcRenderer.invoke('local3d:generate', runId, input),

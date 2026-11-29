@@ -3,6 +3,7 @@ import { validStoryboard } from '../../components/prompt/storyboard-data';
 import { characterImageLimit, characterImageType, characterNameLimit, characterNamePattern, characterNotesLimit } from '../characters';
 import { referenceSetNameLimit } from '../reference-sets';
 import { validSdModelSettings, validSdSettings, validSdUsed } from '../sd-settings';
+import { validLocal3dSettings } from '../local3d-settings';
 import { validAspectRatio } from '../image-canvas/provenance-setup';
 import { MAX_MEDIA_ITEMS } from '../../components/prompt/media';
 import { canvasCardType, canvasLinkLimit, canvasRelations, canvasRoles, canvasTextLimit, canvasTitleLimit } from '../image-canvas/canvas-harness';
@@ -99,6 +100,7 @@ function validSetting(id: string, value: unknown) {
   if (id === 'disabled-agents') return Array.isArray(value) && value.length <= 20 && value.every((agent) => typeof agent === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(agent));
   if (id === 'ollama-url') return typeof value === 'string' && value.length <= 200 && parseOllamaUrl(value) === value;
   if (id === 'sd-settings') return validSdSettings(value);
+  if (id === 'local3d-settings') return validLocal3dSettings(value);
   if (id === 'speech-model') return typeof value === 'string' && /^[a-z0-9-]{1,32}$/.test(value);
   if (id === 'agent-effort') {
     return record(value) && Object.entries(value).every(([agent, level]) => ['claude', 'codex'].includes(agent) && typeof level === 'string' && /^[a-z]{3,8}$/.test(level));

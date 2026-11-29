@@ -330,7 +330,11 @@ test("a local 3D model sends one picture through the desktop bridge, returns a G
     const statuses: string[] = [];
     const files = await generate(task, async () => { throw new Error("no provider call"); }, new AbortController().signal, (change) => { if (change.status) statuses.push(change.status); }, picture);
     assert.deepEqual(files, [{ url: "data:model/gltf-binary;base64,Z2xi", name: "GLB", kind: "file" }]);
-    assert.deepEqual(calls, [[task.id, { model: "hunyuan-2mini", image: picture }]]);
+    assert.deepEqual(calls, [[task.id, { model: "hunyuan-2mini", image: picture, settings: {} }]]);
+    const multiview: Generation = { ...task, model: "local3d/hunyuan-2mv-multiview", views: { back: { url: picture, name: "b" }, front: { url: "data:image/png;base64,Yg==", name: "f" } } };
+    await generate(multiview, async () => ({}), new AbortController().signal, () => {});
+    assert.deepEqual(calls.at(-1), [task.id, { model: "hunyuan-2mv-multiview", views: { back: picture, front: "data:image/png;base64,Yg==" }, settings: {} }]);
+    await assert.rejects(generate({ ...multiview, views: { back: { url: picture, name: "b" } } }, async () => ({}), new AbortController().signal, () => {}), /Add front view/);
     assert.ok(statuses.includes("Generating · Making the 3D shape"));
     assert.equal(progress, undefined);
     assert.deepEqual(canvasResults(files, "3d"), files);

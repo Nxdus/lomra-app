@@ -3,6 +3,8 @@ import { animationInput, animationFiles, rigFiles } from "./animation";
 import { localMediaTool, isLocalPictureModel, validMediaToolModel, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
 export { isLocalPictureModel, pictureAiPrefix } from "./media-tools";
 import { desktopAgents, desktopLocal3d, desktopPictureAi, desktopSd } from "@/lib/desktop";
+import { filterLocal3dSettings } from "@/lib/local3d-settings";
+import { loadLocal3dSettings, local3dSettingsOf, rememberLocal3dSeed } from "@/lib/local3d-settings-store";
 import { filterSdSettings, incompatibleSdSettings, pictureCapabilities, sdModelUnavailable } from "@/lib/picture-capabilities";
 import type { SdSettings, SdUsed } from "@/lib/sd-settings";
 import { loadSdSettings, rememberSdSeed, sdSettingsOf } from "@/lib/sd-settings-store";
@@ -11,7 +13,7 @@ import type { Provider, ProviderRequest } from "@/components/api-provider";
 import type { CanvasSource } from "@/lib/image-canvas/canvas-harness";
 
 export type Category = "picture" | "video" | "3d";
-import { isMultiview, multiviewInput, type ModelView, type ModelViews } from "./multiview";
+import { isMultiview, multiviewError, multiviewInput, type ModelView, type ModelViews } from "./multiview";
 export { modelViews, isMultiview, multiviewError, type ModelView, type ModelViews } from "./multiview";
 export type GenerationTask = { category: Category; prompt: string; aspectRatio?: string; startImage?: boolean; duration?: number; texture?: boolean; viewIndices?: Partial<Record<ModelView, number>>; operation?: ImageOperation; mediaTool?: MediaTool };
 export type GeneratedFile = { url: string; name: string; kind: "image" | "video" | "file" };
@@ -251,7 +253,12 @@ export async function generate(
   if (task.category === "3d" && isLocal3dModel(task.model) && !task.mediaTool) {
     const bridge = desktopLocal3d();
     if (!bridge) throw new Error("Local 3D models require the Lomra desktop app.");
-    if (!imageUrl || !/^data:image\/(?:png|jpeg|webp);base64,/.test(imageUrl)) throw new Error("Select one PNG, JPEG or WebP picture on the canvas before using a local 3D model.");
+    const id = task.model.slice(local3dPrefix.length);
+    const multi = isMultiview(task.model);
+    if (multi) {
+      const problem = multiviewError(task.model, task.views ?? {});
+      if (problem) throw new Error(problem);
+    } else if (!imageUrl || !/^data:image\/(?:png|jpeg|webp);base64,/.test(imageUrl)) throw new Error("Select one PNG, JPEG or WebP picture on the canvas before using a local 3D model.");
     const abort = () => bridge.cancel(task.id);
     signal.addEventListener("abort", abort, { once: true });
     const labels: Record<string, string> = { loading: "Starting the 3D engine", background: "Removing the background", model: "Loading the model", shape: "Making the 3D shape", mesh: "Cleaning up the mesh" };
@@ -261,9 +268,15 @@ export async function generate(
     });
     try {
       update({ status: "Generating · Locally" });
-      const result = await bridge.generate(task.id, { model: task.model.slice(local3dPrefix.length), image: imageUrl });
+      await loadLocal3dSettings();
+      // TripoSR is the only built-in model of its kind; every other local model (Hugging Face ones too) is Hunyuan.
+      const kind = id.startsWith("triposr") ? "triposr" : "hunyuan";
+      const settings = filterLocal3dSettings(local3dSettingsOf(id), kind);
+      const pictures = multi ? { views: Object.fromEntries(Object.entries(task.views ?? {}).map(([view, item]) => [view, item.url])) } : { image: imageUrl };
+      const result = await bridge.generate(task.id, { model: id, ...pictures, settings });
       if ("error" in result) throw new Error(result.error);
       signal.throwIfAborted();
+      rememberLocal3dSeed(result.settings?.seed);
       return [{ url: result.model, name: "GLB", kind: "file" }];
     } finally {
       stopProgress();
