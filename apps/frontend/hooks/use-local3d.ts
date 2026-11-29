@@ -39,9 +39,11 @@ export function useLocal3d() {
     return () => clearInterval(timer);
   }, [installing, refresh]);
 
-  const install = useCallback(async (id: string) => {
-    const started = await desktopLocal3d()?.install(id);
+  /** Resolves whether the download was added; rejects with a message to show. */
+  const install = useCallback(async (request: string | { repo: string; subfolder: string }) => {
+    const started = await desktopLocal3d()?.install(request);
     await refresh();
+    if (started && typeof started === "object") throw new Error(started.error);
     return !!started;
   }, [refresh]);
   const cancel = useCallback(async (id: string) => { await desktopLocal3d()?.cancelInstall(id); await refresh(); }, [refresh]);

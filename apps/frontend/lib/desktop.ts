@@ -1,4 +1,5 @@
 import type { SdSettings, SdUsed } from "./sd-settings";
+import type { Local3dSettings } from "./local3d-settings";
 
 export type AgentStats = { days: number; sessions: number; prompts: number; tokens: number; cost: number };
 export type AgentInfo = { id: string; label: string; available: boolean };
@@ -246,6 +247,26 @@ export type Local3dModel = {
   partial: number;
   /** The graphics card has enough memory for this model. */
   fits: boolean;
+  /** Picks the worker code and so the settings it takes. */
+  kind: "hunyuan" | "triposr";
+  /** Takes front, left, back and right pictures; its id ends in `-multiview`. */
+  multiview: boolean;
+  /** Added from Hugging Face (`repo`) rather than built in. */
+  custom: boolean;
+  repo?: string;
+  /** Hunyuan only: the step count and guidance a run uses unless the user sets them. */
+  defaults?: { steps: number; guidance: number };
+};
+/** A Hunyuan3D shape model in a Hugging Face repository, as `local3d.variants` lists it. */
+export type Local3dVariant = {
+  id: string; subfolder: string; name: string; bytes: number;
+  /** One of the built-in models; install it by `id`. */
+  builtIn: boolean;
+  multiview: boolean;
+  /** A turbo model that needs only a few steps. */
+  fewStep: boolean;
+  family: "2" | "2.1";
+  fits: boolean;
 };
 export type Local3dStatus = {
   /** False without a supported NVIDIA graphics card; `reason` then says why. */
@@ -254,6 +275,8 @@ export type Local3dStatus = {
   /** The shared Python environment is installed. */
   engine: boolean;
   engineBytes: number;
+  /** MiB of the NVIDIA card, 0 when unknown. */
+  gpuMemory?: number;
   /** The installation in progress; `received` and `total` are 0 while packages install and no size is known. */
   installing: { id: string; name: string; stage: "download" | "python" | "packages" | "model"; label: string; received: number; total: number } | null;
   queued: QueuedModel[];
@@ -262,17 +285,28 @@ export type Local3dStatus = {
   models: Local3dModel[];
 };
 
-/** Local image-to-3D generation (Hunyuan3D, TripoSR) of the desktop app. */
+/** Local image-to-3D generation (Hunyuan3D, TripoSR, Hunyuan3D models from Hugging Face) of the desktop app. */
 export type DesktopLocal3dApi = {
   status(): Promise<Local3dStatus>;
-  /** Install the 3D engine (if missing) and a model by id in the background after the ones already waiting; continues an unfinished download. The caller asks the user first. Resolves false if it was not added. */
-  install(id: string): Promise<boolean>;
+  /**
+   * Install the 3D engine (if missing) and a model in the background after the ones already waiting: a model id, or a
+   * folder of a Hugging Face repository. Continues an unfinished download. The caller asks the user first. Resolves false
+   * if it was not added, or `{ error }` with a message to show.
+   */
+  install(request: string | { repo: string; subfolder: string }): Promise<boolean | { error: string }>;
+  /** `{ repo }` for a pasted Hugging Face model or link, else image-to-3D repositories with a Hunyuan3D layout. */
+  search(query: string): Promise<{ result: { repo?: string; models: { id: string; downloads: number; license?: string }[] } } | { error: string }>;
+  /** The Hunyuan3D shape models of a Hugging Face repository (`owner/name`). */
+  variants(repo: string): Promise<{ result: { repo: string; license?: string; variants: Local3dVariant[] } } | { error: string }>;
   /** Stop the installation of one model (the running one when omitted); what was downloaded is kept. */
   cancelInstall(id?: string): Promise<void>;
   /** Delete a model or its unfinished download; the engine goes with the last one. */
   remove(id: string): Promise<boolean>;
-  /** Make one 3D model (a GLB data URL) from one picture (an image data URL). `runId` is a UUID. */
-  generate(runId: string, input: { model: string; image: string }): Promise<{ model: string } | { error: string }>;
+  /**
+   * Make one 3D model (a GLB data URL) from one picture, or from named views for a multiview model (image data URLs).
+   * `settings` are checked against the model; the reply says what was used (with the seed). `runId` is a UUID.
+   */
+  generate(runId: string, input: { model: string; image?: string; views?: Partial<Record<"front" | "left" | "back" | "right", string>>; settings?: Local3dSettings }): Promise<{ model: string; settings?: Local3dSettings } | { error: string }>;
   cancel(runId: string): void;
   /** `waiting` comes with stage "waiting": how many runs are ahead on the graphics card, then 0 when its turn comes. */
   onProgress(callback: (event: { runId: string; stage: string; waiting?: number }) => void): () => void;

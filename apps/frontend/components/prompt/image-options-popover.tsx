@@ -21,7 +21,7 @@ import { sdPrefix } from "./generation";
 const saveFailed = () => { toast.add({ title: "Could not save the image settings", description: "They apply until you close the app.", type: "error" }); };
 
 /** A number that may be left empty for the model's default. Only valid values are stored. */
-function NumberField({ range, label, placeholder, step, value, onChange, children }: {
+export function NumberField({ range, label, placeholder, step, value, onChange, children }: {
   range: SdRange; label: string; placeholder: string; step: number; value?: number; onChange: (value?: number) => void; children?: React.ReactNode;
 }) {
   const id = useId();

@@ -27,11 +27,12 @@ import { ModelSelector } from "./model-selector";
 import { useSd } from "@/hooks/use-sd";
 import { filterSdSettings, incompatibleSdSettings, pictureCapabilities, sdModelUnavailable } from "@/lib/picture-capabilities";
 import { ImageOptionsPopover } from "./image-options-popover";
+import { Local3dOptionsPopover } from "./local3d-options-popover";
 import { toast } from "@/components/ui/toast";
 import { MissingApiKeyError, useApiProviders, type KeyedProvider } from "@/components/api-provider";
 import { ModelSetupDialog } from "@/components/first-run/model-setup-dialog";
 import { multiviewRequirements, resolveMultiview } from "./multiview";
-import { canvasResults, generate, llmProvider as providerOf, type Category, selectedModel, isMultiview, isSdModel, sdPrefix, requiresImage, isLocal3dModel, videoStartImage, type ConversationMessage, type GeneratedFile, type Generation, type GenerationTask } from "./generation";
+import { canvasResults, generate, llmProvider as providerOf, type Category, selectedModel, isMultiview, isSdModel, sdPrefix, requiresImage, isLocal3dModel, local3dPrefix, videoStartImage, type ConversationMessage, type GeneratedFile, type Generation, type GenerationTask } from "./generation";
 import type { CanvasHandle, VisibleImage } from "@/components/image-canvas";
 import type { CanvasHarness } from "@/lib/image-canvas/canvas-harness";
 import { CanvasModelViewer } from "@/components/canvas-model-viewer";
@@ -2081,6 +2082,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
               sdStatus={sd.status}
               disabled={!!status}
             />}
+            {isLocal3dModel(threeDModel) && <Local3dOptionsPopover model={threeDModel.slice(local3dPrefix.length)} disabled={!!status} />}
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <ModelSelector
                 models={models}
