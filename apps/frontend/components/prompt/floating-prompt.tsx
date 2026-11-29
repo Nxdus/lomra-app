@@ -13,7 +13,6 @@ import { Popover, PopoverContent } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, ComboboxTrigger } from "@/components/ui/combobox";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EffortPicker } from "./effort-picker";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { imagePreview, MAX_MEDIA_ITEMS, promptContent, textMediaParts, type MediaPart } from "./media";
@@ -27,7 +26,7 @@ import { chatTimeline } from "./chat-timeline";
 import { ModelSelector } from "./model-selector";
 import { useSd } from "@/hooks/use-sd";
 import { filterSdSettings, incompatibleSdSettings, pictureCapabilities, sdModelUnavailable } from "@/lib/picture-capabilities";
-import { SdSettingsPopover } from "./sd-settings-popover";
+import { ImageOptionsPopover } from "./image-options-popover";
 import { toast } from "@/components/ui/toast";
 import { MissingApiKeyError, useApiProviders, type KeyedProvider } from "@/components/api-provider";
 import { ModelSetupDialog } from "@/components/first-run/model-setup-dialog";
@@ -40,7 +39,7 @@ import { canvasFileError, canvasFileKind, isCanvasFilePending, loadCanvasFile } 
 import { getSetting, saveSetting } from "@/lib/settings";
 import type { SdSettings } from "@/lib/sd-settings";
 import { changeSdSettings, loadSdSettings, sdSettingsOf } from "@/lib/sd-settings-store";
-import { aspectRatios, canMakeVariationsFromProvenance, canUsePictureSetup, planVariationSlot, resolveSetupFromProvenance, validAspectRatio, variationSeeds } from "@/lib/image-canvas/provenance-setup";
+import { canMakeVariationsFromProvenance, canUsePictureSetup, planVariationSlot, resolveSetupFromProvenance, validAspectRatio, variationSeeds } from "@/lib/image-canvas/provenance-setup";
 import { characterNameKey, type Character } from "@/lib/characters";
 import { isRemoteOllama } from "@/lib/ollama-url";
 import { desktopAgents, desktopOllama, desktopPictureAi, desktopSd, desktopVideo, type AgentToolResult, type DesktopVideoApi, type PictureAiModel } from "@/lib/desktop";
@@ -2072,55 +2071,41 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         <span aria-hidden="true">·</span>
         <span>{multiview ? multiviewRequirements(threeDModel) : requiresImage(threeDModel) ? "1 image" : "Text only"}</span>
       </div>}
-          <div className="ml-auto flex min-w-0 items-center gap-2">
-          {localEngine && agentEfforts[localEngine.engine] && <EffortPicker levels={agentEfforts[localEngine.engine] ?? []} value={efforts[localEngine.engine]}
-            onChange={(level) => changeEffort(localEngine.engine, level)} disabled={!!status} />}
-          {(pictureModel || aspectRatio) && (() => {
-            const ratioOptions = aspectRatio && !aspectRatios.includes(aspectRatio as (typeof aspectRatios)[number])
-              ? [aspectRatio, ...aspectRatios]
-              : aspectRatios;
-            const ratioItems = [{ value: "", label: "Auto" }, ...ratioOptions.map((value) => ({ value, label: value }))];
-            return (
-              <Select items={ratioItems} value={aspectRatio} onValueChange={(value) => setAspectRatio(value ?? "")} disabled={!!status}>
-                <Tip label="Image aspect ratio">
-                  <SelectTrigger size="sm" variant="ghost" aria-label="Image aspect ratio" className="w-auto min-w-0 px-2 text-xs">
-                    <SelectValue>{aspectRatio || "Auto"}</SelectValue>
-                  </SelectTrigger>
-                </Tip>
-                <SelectContent side="top" align="end" alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {ratioItems.map((item) => (
-                      <SelectItem key={item.value || "auto"} value={item.value}>{item.label}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            );
-          })()}
-          {isSdModel(pictureModel) && <SdSettingsPopover model={pictureModel.slice(sdPrefix.length)} sdStatus={sd.status} disabled={!!status} />}
-          <ModelSelector
-            models={models}
-            onModelsChange={setModels}
-            onCatalogInfoChange={setCatalogInfo}
-            onSelectableChange={setSelectableModels}
-            onOpenModelSetup={(target) => {
-              setModelSetupTarget(target ?? null);
-              setModelSetupOpen(true);
-            }}
-            disabled={!!status}
-          />
-          <Tooltip><SpeechMenu><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Record audio" disabled={!!status} onClick={() => setVoiceMode(true)} />}>
-            <MicIcon />
-          </TooltipTrigger></SpeechMenu><TooltipContent>Record audio · right-click for speech models</TooltipContent></Tooltip>
-          <span role="status" className="sr-only">{status}</span>
-          <Tip label={status ? `${status} · Stop generation` : "Send prompt"}><Button
-            size="icon-sm"
-            disabled={!chatId || status === "Stopping…" || (!status && !prompt.trim())}
-            aria-label={status ? "Stop generation" : "Send prompt"}
-            onClick={() => status ? stopGeneration() : void send()}
-          >
-            {status ? <SquareIcon /> : <ArrowUpIcon />}
-          </Button></Tip>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+            {localEngine && agentEfforts[localEngine.engine] && <EffortPicker levels={agentEfforts[localEngine.engine] ?? []} value={efforts[localEngine.engine]}
+              onChange={(level) => changeEffort(localEngine.engine, level)} disabled={!!status} />}
+            {(pictureModel || aspectRatio) && <ImageOptionsPopover
+              aspectRatio={aspectRatio}
+              onAspectRatioChange={setAspectRatio}
+              sdModel={isSdModel(pictureModel) ? pictureModel.slice(sdPrefix.length) : undefined}
+              sdStatus={sd.status}
+              disabled={!!status}
+            />}
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <ModelSelector
+                models={models}
+                onModelsChange={setModels}
+                onCatalogInfoChange={setCatalogInfo}
+                onSelectableChange={setSelectableModels}
+                onOpenModelSetup={(target) => {
+                  setModelSetupTarget(target ?? null);
+                  setModelSetupOpen(true);
+                }}
+                disabled={!!status}
+              />
+              <Tooltip><SpeechMenu><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Record audio" disabled={!!status} onClick={() => setVoiceMode(true)} />}>
+                <MicIcon />
+              </TooltipTrigger></SpeechMenu><TooltipContent>Record audio · right-click for speech models</TooltipContent></Tooltip>
+              <span role="status" className="sr-only">{status}</span>
+              <Tip label={status ? `${status} · Stop generation` : "Send prompt"}><Button
+                size="icon-sm"
+                disabled={!chatId || status === "Stopping…" || (!status && !prompt.trim())}
+                aria-label={status ? "Stop generation" : "Send prompt"}
+                onClick={() => status ? stopGeneration() : void send()}
+              >
+                {status ? <SquareIcon /> : <ArrowUpIcon />}
+              </Button></Tip>
+            </div>
           </div>
       </div>
       </div>

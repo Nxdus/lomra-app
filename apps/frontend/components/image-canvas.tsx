@@ -8,7 +8,7 @@ import { CanvasCardDialog, CanvasHandoffDialog, CanvasLinks } from "@/components
 import { ReferenceSetDialog } from "@/components/reference-set-dialog";
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
-import { ArrowDownToLineIcon, ArrowUpToLineIcon, Columns2Icon, CopyIcon, DownloadIcon, Grid2x2Icon, GripVerticalIcon, ImagesIcon, InfoIcon, PencilIcon, PlusIcon, RotateCcwIcon, ScanIcon, ShareIcon, StickyNoteIcon, Trash2Icon, UserRoundPlusIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowUpToLineIcon, Columns2Icon, CopyIcon, DownloadIcon, FileTextIcon, Grid2x2Icon, GripVerticalIcon, ImagesIcon, InfoIcon, PencilIcon, PlusIcon, RotateCcwIcon, ScanIcon, ShareIcon, StickyNoteIcon, Trash2Icon, UserRoundPlusIcon } from "lucide-react";
 import { CanvasCompareDialog } from "@/components/canvas-compare-dialog";
 import { CanvasMedia } from "@/components/canvas-media";
 import dynamic from "next/dynamic";
@@ -16,7 +16,7 @@ import { PictureEditor, type PictureEditorHandle } from "@/components/picture-ed
 import { CanvasMenu } from "@/components/canvas-menu";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
@@ -152,8 +152,6 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
   const compareItems = images.filter((image) => image.url && canvasFileKind(image.file) === "image" && compareIds.includes(image.id));
   const selectedCompare = images.filter((image) => selected.includes(image.id) && image.url && canvasFileKind(image.file) === "image");
   const canCompareSelection = selected.length >= 2 && selected.length <= 4 && selectedCompare.length === selected.length;
-  const canCompareContext = contextMenuFiles.length >= 2 && contextMenuFiles.length <= 4 && contextMenuFiles.every(({ file, url }) => url && canvasFileKind(file) === "image");
-  const canVaryContext = contextMenuFiles.length === 1 && !!contextMenuFiles[0].url && canvasFileKind(contextMenuFiles[0].file) === "image" && canMakeVariationsFromProvenance(contextMenuFiles[0].harness?.provenance);
   const [dragOver, setDragOver] = useState(false);
   const cameraLoaded = useRef(false);
   const zoomTarget = useRef<CanvasCamera | null>(null);
@@ -579,9 +577,9 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
     undo();
   }
 
-  function duplicateSelection() {
+  function duplicateSelection(files: VisibleImage[]) {
     const previous = current.current;
-    const copies = contextMenuFiles.map((image) => {
+    const copies = files.map((image) => {
       const url = URL.createObjectURL(image.file);
       return { ...image, id: crypto.randomUUID(), url, x: image.x + 24, y: image.y + 24 };
     });
@@ -592,8 +590,8 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
     setSelected(copies.map((image) => image.id));
   }
 
-  function reorderSelection(front: boolean) {
-    const ids = new Set(contextMenuFiles.map((image) => image.id));
+  function reorderSelection(files: VisibleImage[], front: boolean) {
+    const ids = new Set(files.map((image) => image.id));
     const chosen = current.current.filter((image) => ids.has(image.id));
     const rest = current.current.filter((image) => !ids.has(image.id));
     const previous = current.current;
@@ -788,6 +786,59 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
       update(next);
     }
   }
+
+  function renderSelectionContextMenu(files: VisibleImage[]) {
+    if (files.length === 0) return null;
+
+    const single = files.length === 1 ? files[0] : null;
+    const allPictures = files.every(({ file, url }) => url && canvasFileKind(file) === "image");
+    const canVary = single && allPictures && canMakeVariationsFromProvenance(single.harness?.provenance);
+    const canInspect = single?.url && canvasFileKind(single.file) === "3d";
+    const ids = files.map(({ id }) => id);
+    const count = files.length > 1 ? ` (${files.length})` : "";
+
+    return <>
+      <ContextMenuGroup>
+        {single && allPictures && <ContextMenuItem onClick={() => setPreviewId(single.id)}><PencilIcon /> Edit picture</ContextMenuItem>}
+        {single && <ContextMenuItem onClick={() => setEditingCard(single.id)}><FileTextIcon /> Canvas details</ContextMenuItem>}
+        {canInspect && <ContextMenuItem onClick={() => setInspectId(single.id)}><ScanIcon /> Inspect model</ContextMenuItem>}
+        {!single && allPictures && files.length <= 4 && <ContextMenuItem onClick={() => setCompareIds(ids)}><Columns2Icon /> Compare{count}</ContextMenuItem>}
+        {canVary && onGenerateAgain && <ContextMenuItem disabled={promptBusy} onClick={() => onGenerateAgain(single, current.current)}><RotateCcwIcon /> Generate again</ContextMenuItem>}
+        {canVary && onMakeVariations && <ContextMenuItem disabled={promptBusy} onClick={() => onMakeVariations(single, current.current)}><Grid2x2Icon /> Make 4 variations</ContextMenuItem>}
+        <ContextMenuItem disabled={files.some(({ file, url }) => !url || file.type === canvasCardType)} onClick={() => {
+          for (const { file, url } of files) {
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = file.name;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          }
+        }}>
+          <DownloadIcon /> {single ? (canvasFileKind(single.file) === "image" ? "Download image" : "Download file") : `Download files${count}`}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => setHandoffIds(ids)}><ShareIcon /> Export canvas selection…</ContextMenuItem>
+      </ContextMenuGroup>
+      {allPictures && <>
+        <ContextMenuSeparator />
+        <ContextMenuGroup>
+          <ContextMenuItem onClick={() => setCharacterSource(files)}><UserRoundPlusIcon /> Save character{count}</ContextMenuItem>
+          <ContextMenuItem onClick={() => setReferenceSetFiles(files.map(({ file }) => file))}><ImagesIcon /> Save reference set</ContextMenuItem>
+        </ContextMenuGroup>
+      </>}
+      <ContextMenuSeparator />
+      <ContextMenuGroup>
+        <ContextMenuItem disabled={files.some(({ file, url }) => !url && file.type !== canvasCardType)} onClick={() => duplicateSelection(files)}><CopyIcon /> Duplicate{count}</ContextMenuItem>
+        <ContextMenuItem onClick={() => reorderSelection(files, true)}><ArrowUpToLineIcon /> Bring to front</ContextMenuItem>
+        <ContextMenuItem onClick={() => reorderSelection(files, false)}><ArrowDownToLineIcon /> Send to back</ContextMenuItem>
+      </ContextMenuGroup>
+      <ContextMenuSeparator />
+      <ContextMenuGroup>
+        <ContextMenuItem variant="destructive" onClick={() => setDeletingFiles(ids)}><Trash2Icon /> Delete{count}</ContextMenuItem>
+      </ContextMenuGroup>
+    </>;
+  }
+
 
   return (
     <>
@@ -1031,67 +1082,7 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
               )}
             </ContextMenuTrigger>
             <ContextMenuContent data-canvas-interactive>
-              <ContextMenuGroup>
-                {contextMenuFiles.length === 1 && <ContextMenuItem onClick={() => setEditingCard(contextMenuFiles[0].id)}>
-                  <PencilIcon /> Canvas details
-                </ContextMenuItem>}
-                {canCompareContext && <ContextMenuItem onClick={() => setCompareIds(contextMenuFiles.map((item) => item.id))}>
-                  <Columns2Icon /> Compare ({contextMenuFiles.length})
-                </ContextMenuItem>}
-                {canVaryContext && onGenerateAgain && <ContextMenuItem disabled={promptBusy} onClick={() => onGenerateAgain(contextMenuFiles[0], current.current)}>
-                  <RotateCcwIcon /> Generate again
-                </ContextMenuItem>}
-                {canVaryContext && onMakeVariations && <ContextMenuItem disabled={promptBusy} onClick={() => onMakeVariations(contextMenuFiles[0], current.current)}>
-                  <Grid2x2Icon /> Make 4 variations
-                </ContextMenuItem>}
-                <ContextMenuItem onClick={() => setHandoffIds(contextMenuFiles.map(item => item.id))}>
-                  <ShareIcon /> Export canvas selection
-                </ContextMenuItem>
-                {contextMenuFiles.length > 0 && contextMenuFiles.every(({ file, url }) => url && canvasFileKind(file) === "image") && (
-                  <>
-                    <ContextMenuItem onClick={() => setCharacterSource(contextMenuFiles)}>
-                      <UserRoundPlusIcon /> Save character{contextMenuFiles.length > 1 && ` (${contextMenuFiles.length})`}
-                    </ContextMenuItem>
-                    <ContextMenuItem onClick={() => setReferenceSetFiles(contextMenuFiles.map(({ file }) => file))}>
-                      <ImagesIcon /> Save reference set
-                    </ContextMenuItem>
-                  </>
-                )}
-                {contextMenuFiles.length === 1 && contextMenuFiles[0].url && canvasFileKind(contextMenuFiles[0].file) === "3d" && (
-                  <ContextMenuItem onClick={() => setInspectId(contextMenuFiles[0].id)}>
-                    <ScanIcon /> Inspect model
-                  </ContextMenuItem>
-                )}
-                {contextMenuFiles.length === 1 && contextMenuFiles[0].url && canvasFileKind(contextMenuFiles[0].file) === "image" && (
-                  <ContextMenuItem onClick={() => setPreviewId(contextMenuFiles[0].id)}>
-                    <PencilIcon /> Edit picture
-                  </ContextMenuItem>
-                )}
-                <ContextMenuItem disabled={contextMenuFiles.some(image => !image.url && image.file.type !== canvasCardType)} onClick={duplicateSelection}>
-                  <CopyIcon /> Duplicate{contextMenuFiles.length > 1 && ` (${contextMenuFiles.length})`}
-                </ContextMenuItem>
-                <ContextMenuItem onClick={() => reorderSelection(true)}>
-                  <ArrowUpToLineIcon /> Bring to front
-                </ContextMenuItem>
-                <ContextMenuItem onClick={() => reorderSelection(false)}>
-                  <ArrowDownToLineIcon /> Send to back
-                </ContextMenuItem>
-                <ContextMenuItem disabled={contextMenuFiles.some(image => !image.url || image.file.type === canvasCardType)} onClick={() => {
-                  for (const file of contextMenuFiles) {
-                    const link = document.createElement("a");
-                    link.href = file.url;
-                    link.download = file.file.name;
-                    document.body.appendChild(link);
-                    link.click();
-                    link.remove();
-                  }
-                }}>
-                  <DownloadIcon /> Download{contextMenuFiles.length > 1 && ` (${contextMenuFiles.length})`}
-                </ContextMenuItem>
-                <ContextMenuItem variant="destructive" onClick={() => setDeletingFiles(contextMenuFiles.map((file) => file.id))}>
-                  <Trash2Icon /> Delete{contextMenuFiles.length > 1 && ` (${contextMenuFiles.length})`}
-                </ContextMenuItem>
-              </ContextMenuGroup>
+              {contextMenuId === image.id && renderSelectionContextMenu(contextMenuFiles)}
             </ContextMenuContent>
             </ContextMenu>
           ))}

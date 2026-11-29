@@ -11,10 +11,13 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import { swipeDeleteThreshold, useSwipeToDelete } from "@/hooks/use-swipe-to-delete";
 import { canvasName, renameCanvas, type CanvasHistoryItem } from "@/lib/image-canvas/image-canvas-storage";
 import { exportProject, importProject } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+
+const canvasActionClass = "w-full justify-start gap-2.5 rounded-lg";
 
 export function CanvasMenu({ canvasId, history, onHistory, onNew, onOpen, onDelete, title, scale, ready, onZoom, onReset, canReorganize, onReorganize }: {
   canvasId: string;
@@ -138,14 +141,15 @@ export function CanvasMenu({ canvasId, history, onHistory, onNew, onOpen, onDele
           {open ? <XIcon /> : <MenuIcon />}
         </span>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={8} className="group/fab w-auto gap-2 bg-transparent p-1 shadow-none ring-0 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] data-open:animate-none data-closed:animate-none data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none">
+      <PopoverContent side="top" align="start" sideOffset={8} className="w-52 gap-0.5 p-1.5">
         <PopoverTitle className="sr-only">Canvas menu</PopoverTitle>
-        <Tip label="New canvas"><Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover" disabled={!ready || busy} onClick={onNew} aria-label="New canvas"><FilePlusIcon /></Button></Tip>
-        <Tip label="Import project"><Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover" disabled={!ready || busy} onClick={() => fileInputRef.current?.click()} aria-label="Import project"><FolderInputIcon /></Button></Tip>
-        <Tip label="Export project"><Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover" disabled={!ready || busy} onClick={() => void handleExport()} aria-label="Export project"><FolderOutputIcon /></Button></Tip>
-        <Tip label="Reorganize canvas"><Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover" disabled={!ready || !canReorganize || busy} onClick={onReorganize} aria-label="Reorganize canvas"><LayoutGridIcon /></Button></Tip>
+        <Button variant="ghost" className={canvasActionClass} disabled={!ready || busy} onClick={onNew}>
+          <FilePlusIcon data-icon="inline-start" /> New canvas
+        </Button>
         <Popover onOpenChange={(next) => { if (next) { setHistorySearch(""); onHistory(); } }}>
-          <Tip label={`Canvas history · ${title}`}><PopoverTrigger render={<Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover" />} aria-label="Canvas history"><HistoryIcon /></PopoverTrigger></Tip>
+          <PopoverTrigger render={<Button variant="ghost" className={canvasActionClass} />} title={`Canvas history · ${title}`}>
+            <HistoryIcon data-icon="inline-start" /> Canvas history
+          </PopoverTrigger>
           <PopoverContent side="top" align="start" sideOffset={10} className="w-80 max-w-[calc(100vw-2rem)] gap-3 p-3">
             <PopoverTitle className="px-1">Canvas history</PopoverTitle>
             <InputGroup>
@@ -207,24 +211,33 @@ export function CanvasMenu({ canvasId, history, onHistory, onNew, onOpen, onDele
             </div>
           </PopoverContent>
         </Popover>
-        <div className="transition-[translate,scale,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-starting-style/fab:translate-y-6 group-data-starting-style/fab:scale-75 group-data-starting-style/fab:opacity-0 group-data-ending-style/fab:translate-y-6 group-data-ending-style/fab:scale-75 group-data-ending-style/fab:opacity-0 motion-reduce:transition-none">
-          <SettingsDialog />
-        </div>
-        <div className="transition-[translate,scale,opacity] duration-250 delay-50 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-starting-style/fab:translate-y-12 group-data-starting-style/fab:scale-75 group-data-starting-style/fab:opacity-0 group-data-ending-style/fab:translate-y-12 group-data-ending-style/fab:scale-75 group-data-ending-style/fab:opacity-0 motion-reduce:transition-none">
-          <Popover open={zoomOpen} onOpenChange={setZoomOpen}>
-            <Tip label="Zoom"><PopoverTrigger render={<Button variant="outline" size="icon-lg" className="size-12 rounded-full bg-popover text-popover-foreground shadow-sm" />} aria-label="Zoom">
-              <ZoomInIcon />
-            </PopoverTrigger></Tip>
-            <PopoverContent side="right" align="center" sideOffset={12} className="w-auto p-1">
-              <PopoverTitle className="sr-only">Canvas zoom</PopoverTitle>
-              <div role="group" aria-label="Canvas zoom" className="flex items-center gap-1">
-                <Tip label="Zoom out"><Button variant="ghost" size="icon-sm" aria-label="Zoom out" disabled={!ready || scale <= 0.2} onClick={() => onZoom(1 / 1.25)}><MinusIcon /></Button></Tip>
-                <Tip label="Reset view to 100%"><Button variant="ghost" size="sm" className="min-w-16 tabular-nums" aria-label="Reset canvas view" disabled={!ready} onClick={onReset}>{Math.round(scale * 100)}%</Button></Tip>
-                <Tip label="Zoom in"><Button variant="ghost" size="icon-sm" aria-label="Zoom in" disabled={!ready || scale >= 4} onClick={() => onZoom(1.25)}><PlusIcon /></Button></Tip>
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
+        <Separator className="my-1" />
+        <Button variant="ghost" className={canvasActionClass} disabled={!ready || busy} onClick={() => fileInputRef.current?.click()}>
+          <FolderInputIcon data-icon="inline-start" /> Import project
+        </Button>
+        <Button variant="ghost" className={canvasActionClass} disabled={!ready || busy} onClick={() => void handleExport()}>
+          <FolderOutputIcon data-icon="inline-start" /> Export project
+        </Button>
+        <Separator className="my-1" />
+        <Button variant="ghost" className={canvasActionClass} disabled={!ready || !canReorganize || busy} onClick={onReorganize}>
+          <LayoutGridIcon data-icon="inline-start" /> Reorganize canvas
+        </Button>
+        <Popover open={zoomOpen} onOpenChange={setZoomOpen}>
+          <PopoverTrigger render={<Button variant="ghost" className={canvasActionClass} />} aria-label="Zoom" aria-description={`Current zoom: ${Math.round(scale * 100)}%`}>
+            <ZoomInIcon data-icon="inline-start" /> Zoom
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">{Math.round(scale * 100)}%</span>
+          </PopoverTrigger>
+          <PopoverContent side="right" align="center" sideOffset={12} className="w-auto p-1">
+            <PopoverTitle className="sr-only">Canvas zoom</PopoverTitle>
+            <div role="group" aria-label="Canvas zoom" className="flex items-center gap-1">
+              <Tip label="Zoom out"><Button variant="ghost" size="icon-sm" aria-label="Zoom out" disabled={!ready || scale <= 0.2} onClick={() => onZoom(1 / 1.25)}><MinusIcon /></Button></Tip>
+              <Tip label="Reset view to 100%"><Button variant="ghost" size="sm" className="min-w-16 tabular-nums" aria-label="Reset canvas view" disabled={!ready} onClick={onReset}>{Math.round(scale * 100)}%</Button></Tip>
+              <Tip label="Zoom in"><Button variant="ghost" size="icon-sm" aria-label="Zoom in" disabled={!ready || scale >= 4} onClick={() => onZoom(1.25)}><PlusIcon /></Button></Tip>
+            </div>
+          </PopoverContent>
+        </Popover>
+        <Separator className="my-1" />
+        <SettingsDialog triggerClassName={canvasActionClass} />
       </PopoverContent>
     </Popover>
     <input
