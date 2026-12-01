@@ -5,8 +5,12 @@
 <h1 align="center">Lomra</h1>
 
 <p align="center">
-  <strong>A local-first desktop canvas for images, video, and 3D.</strong><br>
-  Arrange references, work with AI models, and bring the results back onto the same canvas.
+  <a href="https://github.com/Nxdus/lomra-app/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-0078D4?style=for-the-badge" alt="Download for Windows"></a>
+</p>
+
+<p align="center">
+  <strong>Turn reference images into 3D models on a local-first desktop canvas.</strong><br>
+  Work with images, video, and 3D in the same workspace.
 </p>
 
 <p align="center">
@@ -17,9 +21,23 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-<p align="center">
-  <img src="docs/lomra-canvas.png" width="960" alt="Lomra with an illustration on the canvas and its reference attached in the prompt panel">
-</p>
+## From reference image to 3D model
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/demos/generate-media.webp"><picture><source srcset="docs/demos/generate-media.webp" type="image/webp"><img src="docs/demos/generate-media.poster.jpg" width="420" alt="A generated toy robot image, a video of a robot waving, and a 3D robot model on a Lomra canvas"></picture></a>
+      <p><strong>Generate a 3D model</strong><br>
+      Turn an image into a GLB with local Hunyuan3D or TripoSR, or use your Fal.AI key for text-to-3D, image-to-3D, and supported multiview models.</p>
+      <p>Generate images with Stable Diffusion or a hosted model, and video clips with supported hosted models. Import compatible local image checkpoints, reuse setups, rerun images or create four variations, and compare the results on the canvas.</p>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/demos/model-inspector.webp"><picture><source srcset="docs/demos/model-inspector.webp" type="image/webp"><img src="docs/demos/model-inspector.poster.jpg" width="420" alt="A robot in the Lomra model inspector as its lighting is adjusted, its skeleton is shown, and its wave animation is played before saving a PNG"></picture></a>
+      <p><strong>Preview a 3D model</strong><br>
+      In <strong>Inspect model</strong>, orbit around a GLB, adjust lighting, show its skeleton, or play animations at different speeds. Save the current view as a PNG at up to 2048 px.</p>
+    </td>
+  </tr>
+</table>
 
 ## What you can do
 
@@ -34,18 +52,6 @@
       <a href="docs/demos/picture-editor.webp"><picture><source srcset="docs/demos/picture-editor.webp" type="image/webp"><img src="docs/demos/picture-editor.poster.jpg" width="420" alt="A desk lamp marked up with an arrow, text, and an ellipse before saving the edited picture to a Lomra canvas"></picture></a>
       <p><strong>Edit a picture on the canvas</strong><br>
       Choose <strong>Open / Edit</strong> to add arrows, shapes, or text and save a new PNG. Use a compatible image model to erase a brushed area or recompose a picture for a new aspect ratio. <strong>Remove BG</strong> and <strong>Upscale 2× / 4×</strong> run locally on desktop (after model download) or through Fal.AI.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <a href="docs/demos/generate-media.webp"><picture><source srcset="docs/demos/generate-media.webp" type="image/webp"><img src="docs/demos/generate-media.poster.jpg" width="420" alt="A generated toy robot image, a video of a robot waving, and a 3D robot model on a Lomra canvas"></picture></a>
-      <p><strong>Generate images, clips, and 3D assets</strong><br>
-      Generate images with Stable Diffusion or a hosted image model. Import compatible local checkpoints in Settings, then reuse image setups, generate a local picture again or as four variations, or compare results on the canvas. Generate video from text with a supported hosted model. Turn one image into a GLB with local Hunyuan3D or TripoSR, or use Fal.AI for text-to-3D, image-to-3D, and supported multiview models.</p>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <a href="docs/demos/model-inspector.webp"><picture><source srcset="docs/demos/model-inspector.webp" type="image/webp"><img src="docs/demos/model-inspector.poster.jpg" width="420" alt="A robot in the Lomra model inspector as its lighting is adjusted, its skeleton is shown, and its wave animation is played before saving a PNG"></picture></a>
-      <p><strong>Preview a 3D model</strong><br>
-      In <strong>Inspect model</strong>, orbit around a GLB, adjust lighting, show its skeleton, or play animations at different speeds. Save the current view as a PNG at up to 2048 px.</p>
     </td>
   </tr>
   <tr>
