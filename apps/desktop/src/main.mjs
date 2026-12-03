@@ -6,7 +6,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { configureAccessibility, enableAccessibility } from './accessibility.mjs';
 import { createAgentSessions, isTrustedSender } from './agents.mjs';
+import { createBridgeDiscovery } from './bridge-discovery.mjs';
+import { enrichToolResult, prepareToolArgs } from './bridge-files.mjs';
 import { claudeLiveWindows, codexWindows } from './limits.mjs';
 import { createOllama } from './ollama.mjs';
 import { unloadOllama } from './ollama-unload.mjs';
@@ -55,6 +58,7 @@ const local3dDir = () => {
 const local3d = () => local3dInstance ??= createLocal3d({ dir: local3dDir(), gpuQueue });
 
 if (!app.requestSingleInstanceLock()) app.quit();
+configureAccessibility(app);
 
 /** Workspace folder: plain files an agent CLI can read. Override with LOMRA_WORKSPACE. */
 function workspaceDir() {
@@ -182,12 +186,21 @@ function createWindow(url) {
   return window.loadURL(url).then(() => window);
 }
 
-// Tools the app offers to an agent (generate media, read the canvas selection) run in the window.
+// Tools the app offers to an agent or the external CLI (generate media, manage canvas/characters) run in the window.
 let toolPort;
+let bridgeToken;
+let bridgeDiscovery;
 const toolBridge = createToolBridge({
-  dispatch(callId, name, args) {
+  health: () => ({ pid: process.pid, version: app.getVersion(), workspace: workspaceDir(), ready: !!mainWindow && !mainWindow.isDestroyed() }),
+  dispatch(callId, name, args, meta) {
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The Lomra window is not open');
-    mainWindow.webContents.send('agent:tool', { callId, name, args });
+    const preparedArgs = prepareToolArgs(name, args);
+    mainWindow.webContents.send('agent:tool', {
+      callId,
+      name,
+      args: preparedArgs,
+      source: meta?.role === 'cli' ? 'external' : 'agent',
+    });
   },
 });
 const mcpServer = join(dirname(fileURLToPath(import.meta.url)), 'mcp-server.mjs');
@@ -404,7 +417,7 @@ ipcMain.on('agent:write', (event, id, data) => { if (trusted(event)) agents.writ
 ipcMain.on('agent:resize', (event, id, cols, rows) => { if (trusted(event)) agents.resize(id, cols, rows); });
 ipcMain.handle('agent:chat', (event, runId, id, prompt, sessionId, model, effort) => { if (!trusted(event)) throw new Error('Untrusted sender'); agents.chat(runId, id, prompt, sessionId, model, effort); });
 ipcMain.on('agent:chat-cancel', (event, runId) => { if (trusted(event)) agents.cancelChat(runId); });
-ipcMain.on('agent:tool-result', (event, callId, result) => { if (trusted(event) && typeof callId === 'string') toolBridge.settle(callId, result); });
+ipcMain.on('agent:tool-result', (event, callId, result) => { if (trusted(event) && typeof callId === 'string') toolBridge.settle(callId, enrichToolResult(result, workspaceDir())); });
 ipcMain.on('agent:kill', (event, id) => { if (trusted(event)) agents.kill(id); });
 ipcMain.handle('app:version', (event) => { if (!trusted(event)) throw new Error('Untrusted sender'); return app.getVersion(); });
 ipcMain.handle('app:checkUpdate', (event, force) => { if (!trusted(event)) throw new Error('Untrusted sender'); return updates.check(Boolean(force)); });
@@ -462,10 +475,17 @@ async function smokeVoice(url) {
 
 app.whenReady().then(async () => {
   try {
+    enableAccessibility(app);
     toolPort = await toolBridge.listen();
+    bridgeToken = toolBridge.issue('cli');
+    bridgeDiscovery = createBridgeDiscovery({ dir: app.getPath('userData'), workspace: workspaceDir(), version: app.getVersion() });
+    bridgeDiscovery.publish({ port: toolPort, token: bridgeToken });
     const url = await startServer();
     const window = await createWindow(url);
     if (smoke) {
+      if ((process.platform === 'win32' || process.platform === 'darwin') && typeof app.isAccessibilitySupportEnabled === 'function' && !app.isAccessibilitySupportEnabled()) {
+        throw new Error('Electron accessibility support was not enabled');
+      }
       if (process.platform === 'win32') {
         const titleBarFits = await window.webContents.executeJavaScript(`(() => {
           const overlay = navigator.windowControlsOverlay;
@@ -512,10 +532,12 @@ app.on('before-quit', () => {
   updateController?.abort();
   for (const controller of imageRuns.values()) controller.abort();
   agents.killAll();
+  bridgeDiscovery?.cleanup();
+  if (bridgeToken) toolBridge.revoke(bridgeToken);
   toolBridge.close();
   server?.kill();
   whisper?.kill();
   ollama.stop();
   sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); ffmpegInstance?.stop();
 });
-process.on('exit', () => { if (!quitting) { server?.kill(); whisper?.kill(); ollama.stop(); sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); ffmpegInstance?.stop(); } });
+process.on('exit', () => { if (!quitting) { bridgeDiscovery?.cleanup(); server?.kill(); whisper?.kill(); ollama.stop(); sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); ffmpegInstance?.stop(); } });

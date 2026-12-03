@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { toast } from "@/components/ui/toast";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { canvasHistory, canvasName, canvasStorage, isCanvasFilePending, deleteCanvasStorage, canvasFileError, canvasFileKind, canvasFileSize, uniqueName, type CanvasImage, type CanvasHistoryItem } from "@/lib/image-canvas/image-canvas-storage";
+import { canvasHistory, canvasName, canvasStorage, isCanvasFilePending, deleteCanvasStorage, canvasFileError, canvasFileKind, canvasFileSize, renameCanvas as renameStoredCanvas, uniqueName, type CanvasImage, type CanvasHistoryItem } from "@/lib/image-canvas/image-canvas-storage";
 import { CANVAS_CAMERA_KEY, canvasPoint, parseCanvasCamera, zoomCamera, type CanvasCamera } from "@/lib/image-canvas/image-canvas-camera";
 import { resizeImage, type ImageBounds, type ImageCorner } from "@/lib/image-canvas/image-canvas-resize";
 import { shotGridSize } from "@/components/prompt/storyboard-shots";
@@ -79,11 +79,18 @@ export type CanvasPlacement = (size: { width: number; height: number }, existing
 export type CanvasHandle = {
   addFiles: (files: File[], at?: { x: number; y: number }, harness?: CanvasHarness, options?: { exact?: boolean; select?: boolean; place?: CanvasPlacement }) => Promise<string[]>;
   removeItems: (ids: string[]) => void;
+  removeItemsConfirmed?: (ids: string[]) => Promise<void>;
   focusFile: (file: File) => void;
   frameAll: () => void;
   modelPreview: (id: string) => string;
   deselect: (ids: string[]) => void;
   selectItems?: (ids: string[]) => void;
+  getItems?: () => VisibleImage[];
+  getSelectedIds?: () => string[];
+  getCanvasId?: () => string;
+  isReady?: () => boolean;
+  switchCanvas?: (id?: string) => Promise<string>;
+  renameCanvas?: (name: string, id?: string) => Promise<{ canvasId: string; name: string }>;
 };
 
 export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasChange, onStoryboardHost, onStoryboardOrigin, watchItem, onWatchedBounds, onUseSetup, onMakeVariations, onGenerateAgain, onTitleChange, promptBusy }: { onTitleChange?: (name: string) => void; watchItem?: string; onWatchedBounds?: (bounds: ImageBounds | null) => void; onStoryboardHost?: (host: HTMLDivElement | null) => void; onStoryboardOrigin?: (origin: { x: number; y: number }) => void; ref?: Ref<CanvasHandle>; onSelectionChange?: (images: VisibleImage[]) => void; onReadyChange?: (ready: boolean) => void; onCanvasChange?: (id: string) => void; onUseSetup?: (item: VisibleImage, items: VisibleImage[]) => void; onMakeVariations?: (item: VisibleImage, items: VisibleImage[]) => void; onGenerateAgain?: (item: VisibleImage, items: VisibleImage[]) => void; promptBusy?: boolean }) {
@@ -128,6 +135,7 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
   const pictureEditor = useRef<PictureEditorHandle>(null);
   const preview = images.find((image) => image.id === previewId);
   const [ready, setReady] = useState(false);
+  const readyRef = useRef(false);
   const [canvasId, setCanvasId] = useState("");
   const activeCanvas = useRef("");
   const switching = useRef(false);
@@ -136,12 +144,13 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
   const [loadError, setLoadError] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  useEffect(() => { onReadyChange?.(ready); }, [ready, onReadyChange]);
   const [helpOpen, setHelpOpen] = useState(false);
   const [deletingFiles, setDeletingFiles] = useState<string[]>([]);
   const [characterSource, setCharacterSource] = useState<VisibleImage[] | null>(null);
   const [referenceSetFiles, setReferenceSetFiles] = useState<File[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const selectedRef = useRef<string[]>(selected);
+  useEffect(() => { onReadyChange?.(ready); }, [ready, onReadyChange]);
   const [activeMedia, setActiveMedia] = useState<Set<string>>(new Set());
   const activeMediaRef = useRef(activeMedia);
   const [contextMenuId, setContextMenuId] = useState<string | null>(null);
@@ -177,6 +186,7 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
   }, [images, camera, selected]);
 
   useEffect(() => {
+    selectedRef.current = selected;
     onSelectionChange?.(images.filter((image) => image.url && image.file.type !== canvasCardType && selected.includes(image.id)));
   }, [images, selected, onSelectionChange]);
 
@@ -311,6 +321,7 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
       if (cancelled) return;
       setCanvasId(id);
       onCanvasChange?.(id);
+      readyRef.current = storageAvailable.current;
       setReady(storageAvailable.current);
       setRetrying(false);
     });
@@ -382,6 +393,7 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
   async function openCanvas(id?: string, throwOnError = false) {
     if (!ready || switching.current || !storageAvailable.current) return;
     switching.current = true;
+    readyRef.current = false;
     setReady(false);
     try {
       await imports.current;
@@ -458,11 +470,16 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
     cleanupUnreferencedUrls();
   }
 
+  const recordHistoryRef = useRef(recordCanvasHistory);
+  useEffect(() => {
+    recordHistoryRef.current = recordCanvasHistory;
+  });
+
   // Lets the shot nodes record their own drags in this canvas's undo history.
   useEffect(() => {
-    storyboardLayout.record = (before) => recordCanvasHistory({ items: current.current, layout: before, type: "generic" });
+    storyboardLayout.record = (before) => recordHistoryRef.current({ items: current.current, layout: before, type: "generic" });
     return () => { storyboardLayout.record = undefined; };
-  });
+  }, []);
 
   function update(next: VisibleImage[], save = true) {
     current.current = next;
@@ -745,6 +762,25 @@ export function ImageCanvas({ ref, onSelectionChange, onReadyChange, onCanvasCha
     element.focus({ preventScroll: true });
   }, removeItems(ids) {
     if (ready && !switching.current) remove(ids);
+  }, async removeItemsConfirmed(ids) {
+    await removeConfirmed(ids);
+  }, getItems() {
+    return current.current;
+  }, getSelectedIds() {
+    return selectedRef.current;
+  }, getCanvasId() {
+    return activeCanvas.current;
+  }, isReady() {
+    return readyRef.current && !switching.current;
+  }, async switchCanvas(id) {
+    if (!ready || switching.current || !storageAvailable.current) throw new Error("Canvas is busy or unavailable.");
+    await openCanvas(id, true);
+    return activeCanvas.current;
+  }, async renameCanvas(name, id) {
+    const targetId = id || activeCanvas.current;
+    const trimmed = await renameStoredCanvas(targetId, name);
+    await refreshHistory();
+    return { canvasId: targetId, name: trimmed };
   }, async addFiles(files, at, harness, options) {
     const element = viewport.current;
     if (!ready || switching.current || !element) throw new Error("Canvas is still loading. Try again.");

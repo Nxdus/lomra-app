@@ -6,6 +6,7 @@ import { ImageCanvas, type CanvasHandle, type VisibleImage } from "@/components/
 import type { ImageBounds } from "@/lib/image-canvas/image-canvas-resize";
 import { PopupBoundaryContext } from "@/components/ui/popup-boundary";
 import { FirstRunFlow } from "@/components/first-run/first-run-flow";
+import { useToolBridge } from "@/hooks/use-tool-bridge";
 
 export default function Home() {
   const canvas = useRef<CanvasHandle>(null);
@@ -20,6 +21,7 @@ export default function Home() {
   const [videoBounds, setVideoBounds] = useState<ImageBounds | null>(null);
   const [contentBoundary, setContentBoundary] = useState<HTMLElement | null>(null);
   const [canvasName, setCanvasName] = useState("");
+  useToolBridge(canvas, prompt);
   return (
     <div className="flex h-dvh flex-col">
       <div
@@ -38,7 +40,7 @@ export default function Home() {
           <ImageCanvas ref={canvas} onTitleChange={setCanvasName} onSelectionChange={setSelection} onReadyChange={setCanvasReady} onCanvasChange={setCanvasId} onStoryboardHost={setStoryboardHost} onStoryboardOrigin={setStoryboardOrigin} watchItem={videoItem} onWatchedBounds={setVideoBounds} promptBusy={promptBusy} onUseSetup={(item, items) => void prompt.current?.useSetup(item, items)} onMakeVariations={(item, items) => void prompt.current?.makeVariations(item, items)} onGenerateAgain={(item, items) => void prompt.current?.generateAgain(item, items)} />
           <FirstRunFlow canvasRef={canvas} canvasReady={canvasReady} />
           <div className="relative z-10">
-            <FloatingPrompt ref={prompt} key={canvasId} canvasId={canvasId} storyboardHost={storyboardHost} storyboardOrigin={storyboardOrigin} videoBounds={videoBounds} onVideoItem={setVideoItem} onRemoveFromCanvas={(ids) => canvas.current?.removeItems(ids)} onSelectItems={(ids) => canvas.current?.selectItems?.(ids)} onBusyChange={setPromptBusy} loading={!canvasReady} selection={selection} onDeselect={(ids) => canvas.current?.deselect(ids)} onModelPreview={(id) => {
+            <FloatingPrompt ref={prompt} key={canvasId} canvasId={canvasId} storyboardHost={storyboardHost} storyboardOrigin={storyboardOrigin} videoBounds={videoBounds} onVideoItem={setVideoItem} onRemoveFromCanvas={(ids) => canvas.current?.removeItems(ids)} onSelectItems={(ids) => canvas.current?.selectItems?.(ids)} onBusyChange={setPromptBusy} loading={!canvasReady} selection={selection} getCanvasItems={() => canvas.current?.getItems?.() ?? []} onDeselect={(ids) => canvas.current?.deselect(ids)} onModelPreview={(id) => {
               if (!canvas.current) throw new Error("Canvas is not ready");
               return canvas.current.modelPreview(id);
             }} onAddToCanvas={(files, at, harness, options) => {

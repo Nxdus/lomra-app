@@ -40,8 +40,8 @@ export type DesktopAgentApi = {
   chat(runId: string, id: string, prompt: string, sessionId?: string, model?: string, effort?: string): Promise<void>;
   cancelChat(runId: string): void;
   onChat(callback: (event: { runId: string; event: AgentChatEvent }) => void): () => void;
-  /** Tool calls from a running agent. Answer each with toolResult. */
-  onTool(callback: (call: { callId: string; name: string; args: Record<string, unknown> }) => void): () => void;
+  /** Tool calls from a running agent or the external background CLI. Answer each with toolResult. */
+  onTool(callback: (call: { callId: string; name: string; args: Record<string, unknown>; source?: 'agent' | 'external' }) => void): () => void;
   toolResult(callId: string, result: AgentToolResult): void;
   kill(id: string): void;
   onData(callback: (event: { id: string; data: string }) => void): () => void;
