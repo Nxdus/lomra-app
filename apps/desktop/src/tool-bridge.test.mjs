@@ -28,6 +28,56 @@ test('the bridge forwards calls for valid tokens only and settles them from the 
   bridge.close();
 });
 
+test('the bridge serves authenticated health, tools, and async jobs', async () => {
+  const bridge = createToolBridge({
+    health: () => ({ ready: true, version: '0.0.11' }),
+    dispatch(callId, name, args, meta) {
+      expect(meta.role).toBe('cli');
+      if (name === 'list_canvases') {
+        setTimeout(() => bridge.settle(callId, { text: JSON.stringify({ activeCanvasId: 'default' }) }), 20);
+      }
+    },
+  });
+  const port = await bridge.listen();
+  const cliToken = bridge.issue('cli');
+  const otherToken = bridge.issue('agent');
+  try {
+    expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(403);
+    expect((await fetch(`http://127.0.0.1:${port}/health`, { headers: { authorization: 'Bearer wrong' } })).status).toBe(403);
+
+    const healthRes = await fetch(`http://127.0.0.1:${port}/health`, { headers: { authorization: `Bearer ${cliToken}` } });
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({ ok: true, ready: true, version: '0.0.11' });
+
+    const toolsRes = await fetch(`http://127.0.0.1:${port}/tools`, { headers: { authorization: `Bearer ${cliToken}` } });
+    expect(toolsRes.status).toBe(200);
+    expect((await toolsRes.json()).tools.some((tool) => tool.name === 'import_file')).toBe(true);
+
+    const startRes = await fetch(`http://127.0.0.1:${port}/call`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cliToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'list_canvases', async: true }),
+    });
+    expect(startRes.status).toBe(202);
+    const { jobId } = await startRes.json();
+
+    // Another token cannot read this token's job.
+    expect((await fetch(`http://127.0.0.1:${port}/jobs/${jobId}`, { headers: { authorization: `Bearer ${otherToken}` } })).status).toBe(404);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const jobRes = await fetch(`http://127.0.0.1:${port}/jobs/${jobId}`, { headers: { authorization: `Bearer ${cliToken}` } });
+    expect(jobRes.status).toBe(200);
+    expect(await jobRes.json()).toMatchObject({
+      jobId,
+      name: 'list_canvases',
+      status: 'completed',
+      result: { text: '{"activeCanvasId":"default"}', isError: false },
+    });
+  } finally {
+    bridge.close();
+  }
+});
+
 test('tool config adds one MCP server per agent', () => {
   const base = { port: 1234, token: 'tok', runId: 'run1', serverPath: '/app/mcp-server.mjs', execPath: '/app/electron', dir: '/tmp/lomra-test-mcp' };
   const codex = toolConfig({ ...base, id: 'codex' });

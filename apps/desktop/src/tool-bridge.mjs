@@ -5,24 +5,38 @@ import { join } from 'node:path';
 import { toolDefs } from './tool-defs.mjs';
 
 const MAX_BODY = 100_000;
-const MAX_RESULT = 20_000;
+const MAX_RESULT = 200_000;
+const MAX_JOBS = 100;
 
 /**
- * Local HTTP bridge between the MCP server (started by an agent CLI) and the app window.
- * Every agent run gets its own token; a call is forwarded to the renderer and answered by `settle`.
+ * Local HTTP bridge between MCP servers / the external CLI and the app window.
+ * Strictly loopback-bound and bearer-token authenticated; calls are forwarded to the
+ * renderer and answered by `settle`.
  */
-export function createToolBridge({ dispatch, timeoutMs = 15 * 60_000 }) {
-  const tokens = new Set();
+export function createToolBridge({ dispatch, health, timeoutMs = 15 * 60_000 }) {
+  const tokens = new Map();
   const pending = new Map();
+  const jobs = new Map();
   let server;
 
   const authorized = (header) => {
-    const given = Buffer.from(String(header ?? '').replace(/^Bearer /, ''));
-    for (const token of tokens) {
+    const raw = String(header ?? '');
+    if (!raw.startsWith('Bearer ')) return undefined;
+    const given = Buffer.from(raw.slice('Bearer '.length));
+    for (const [token, role] of tokens) {
       const expected = Buffer.from(token);
-      if (given.length === expected.length && timingSafeEqual(given, expected)) return token;
+      if (given.length === expected.length && timingSafeEqual(given, expected)) return { token, role };
     }
     return undefined;
+  };
+
+  const rememberJob = (job) => {
+    jobs.set(job.jobId, job);
+    while (jobs.size > MAX_JOBS) {
+      const oldest = jobs.keys().next().value;
+      if (oldest) jobs.delete(oldest);
+      else break;
+    }
   };
 
   function settle(callId, result) {
@@ -33,13 +47,49 @@ export function createToolBridge({ dispatch, timeoutMs = 15 * 60_000 }) {
     const text = typeof result?.text === 'string' ? result.text.slice(0, MAX_RESULT) : '';
     const images = Array.isArray(result?.images) && result.images.length <= 10 && result.images.every((url) =>
       typeof url === 'string' && url.length <= 200_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(url)) ? result.images : undefined;
-    call.resolve({ text, isError: !!result?.isError, ...(images?.length ? { images } : {}) });
+    const settled = { text, isError: !!result?.isError, ...(images?.length ? { images } : {}) };
+    const job = jobs.get(callId);
+    if (job) {
+      job.status = settled.isError ? 'failed' : 'completed';
+      job.finishedAt = new Date().toISOString();
+      job.result = settled;
+    }
+    call.resolve(settled);
   }
 
   function handle(request, response) {
-    const reply = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
-    const token = request.method === 'POST' && request.url === '/call' ? authorized(request.headers.authorization) : undefined;
-    if (!token) return reply(403, { text: 'Forbidden', isError: true });
+    const reply = (status, body) => {
+      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end(JSON.stringify(body));
+    };
+    const auth = authorized(request.headers.authorization);
+    if (!auth) return reply(403, { text: 'Forbidden', isError: true });
+
+    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+
+    if (request.method === 'GET' && pathname === '/health') {
+      return reply(200, { ok: true, ...(typeof health === 'function' ? health() : {}) });
+    }
+    if (request.method === 'GET' && pathname === '/tools') {
+      return reply(200, { tools: toolDefs });
+    }
+    if (request.method === 'GET' && pathname.startsWith('/jobs/')) {
+      const jobId = pathname.slice('/jobs/'.length);
+      const job = jobs.get(jobId);
+      if (!job || job.token !== auth.token) return reply(404, { text: 'Job not found', isError: true });
+      return reply(200, {
+        jobId: job.jobId,
+        name: job.name,
+        status: job.status,
+        startedAt: job.startedAt,
+        ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
+        ...(job.result ? { result: job.result } : {}),
+      });
+    }
+    if (request.method !== 'POST' || pathname !== '/call') {
+      return reply(403, { text: 'Forbidden', isError: true });
+    }
+
     let body = '';
     request.setEncoding('utf8');
     request.on('data', (chunk) => {
@@ -50,11 +100,29 @@ export function createToolBridge({ dispatch, timeoutMs = 15 * 60_000 }) {
       let call;
       try { call = JSON.parse(body); } catch { return reply(400, { text: 'Invalid request', isError: true }); }
       if (!toolDefs.some((tool) => tool.name === call?.name)) return reply(400, { text: 'Unknown tool', isError: true });
+
       const callId = randomUUID();
+      const isAsync = call.async === true;
       const timer = setTimeout(() => settle(callId, { text: 'Timed out waiting for Lomra', isError: true }), timeoutMs);
-      pending.set(callId, { token, timer, resolve: (result) => reply(200, result) });
-      try { dispatch(callId, call.name, call.args && typeof call.args === 'object' ? call.args : {}); }
-      catch (error) { settle(callId, { text: error.message, isError: true }); }
+      const args = call.args && typeof call.args === 'object' && !Array.isArray(call.args) ? call.args : {};
+
+      if (isAsync) {
+        rememberJob({
+          jobId: callId,
+          name: call.name,
+          token: auth.token,
+          status: 'running',
+          startedAt: new Date().toISOString(),
+        });
+        pending.set(callId, { token: auth.token, timer, resolve: () => {} });
+        reply(202, { jobId: callId, name: call.name, status: 'running' });
+      } else {
+        pending.set(callId, { token: auth.token, timer, resolve: (result) => reply(200, result) });
+      }
+
+      Promise.resolve()
+        .then(() => dispatch(callId, call.name, args, { role: auth.role }))
+        .catch((error) => settle(callId, { text: error instanceof Error ? error.message : 'Tool failed', isError: true }));
     });
   }
 
@@ -66,18 +134,22 @@ export function createToolBridge({ dispatch, timeoutMs = 15 * 60_000 }) {
         server.listen(0, '127.0.0.1', () => resolve(server.address().port));
       });
     },
-    issue() {
+    issue(role = 'agent') {
       const token = randomBytes(24).toString('hex');
-      tokens.add(token);
+      tokens.set(token, role);
       return token;
     },
     /** Forget a run's token and fail its unanswered calls. */
     revoke(token) {
       tokens.delete(token);
       for (const [callId, call] of pending) if (call.token === token) settle(callId, { text: 'The agent run ended', isError: true });
+      for (const [jobId, job] of jobs) if (job.token === token) jobs.delete(jobId);
     },
     settle,
-    close() { server?.close(); },
+    close() {
+      for (const [callId] of pending) settle(callId, { text: 'Lomra closed', isError: true });
+      server?.close();
+    },
   };
 }
 

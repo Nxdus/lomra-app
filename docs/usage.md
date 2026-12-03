@@ -22,9 +22,51 @@ service below.
 Select an installed Claude Code, Codex, or OpenCode model in the prompt panel
 to run its CLI in the workspace folder. Use **Settings → Agents** to choose
 which agents appear. The desktop bridge starts agents by preset ID and excludes
-`LOMRA_*` variables from their environment. `LOMRA_SMOKE=1` launches the app,
-checks the agent bridge and voice input, and quits.
+`LOMRA_*` variables from their environment. `LOMRA_SMOKE=1` launches the app, checks the agent bridge, accessibility support, and voice input, and quits.
 Run `bun test` in `apps/desktop` for its unit tests.
+
+### Background automation CLI
+
+While the Lomra desktop app is running, external scripts and bots can control canvases, Characters, local models, image/3D tools, and storyboards in the background without stealing foreground focus or keyboard/mouse input.
+
+- **Security & discovery:** On startup, the desktop bridge binds strictly to `127.0.0.1` on an ephemeral port and writes a per-launch bearer token and connection metadata to a user-scoped `bridge.json` inside Electron `userData` (removed on exit; override path with `LOMRA_BRIDGE_FILE`). The token is never logged or passed to child agent processes.
+- **Renderer accessibility:** On Windows and macOS, Chromium renderer accessibility (`--force-renderer-accessibility` and `app.setAccessibilitySupportEnabled(true)`) is enabled so Windows UI Automation also exposes interactive controls inside the window.
+
+Run the CLI from source with `bun` or `node`:
+
+```sh
+# Check connection, workspace folder, and readiness
+bun run --cwd apps/desktop cli status
+
+# List all exposed tools and JSON schemas
+bun run --cwd apps/desktop cli tools
+
+# Canvases and items (with on-disk workspace file paths)
+bun run --cwd apps/desktop cli canvases
+bun run --cwd apps/desktop cli items
+bun run --cwd apps/desktop cli call create_canvas --name "PiPi Run"
+bun run --cwd apps/desktop cli call switch_canvas --canvas-id default
+
+# Import media and manage Characters (@name)
+bun run --cwd apps/desktop cli import C:\path\to\reference.png
+bun run --cwd apps/desktop cli call save_character --name PiPi --path C:\path\to\reference.png --notes "Mascot"
+bun run --cwd apps/desktop cli characters
+
+# Inspect / select models and generate media (sync or async + poll)
+bun run --cwd apps/desktop cli models
+bun run --cwd apps/desktop cli call select_models --picture sd/sd-turbo --aspect-ratio 1:1
+bun run --cwd apps/desktop cli generate "Studio portrait of @PiPi"
+bun run --cwd apps/desktop cli call generate_image --prompt "Studio portrait of @PiPi" --async
+bun run --cwd apps/desktop cli job <jobId> --wait
+
+# Picture tools, local 3D, and storyboard actions
+bun run --cwd apps/desktop cli call remove_background --item-id <itemId>
+bun run --cwd apps/desktop cli call upscale_image --item-id <itemId> --scale 2
+bun run --cwd apps/desktop cli call generate_3d --prompt "3D mascot figure" --item-ids <itemId>
+bun run --cwd apps/desktop cli call storyboard_draft --prompt "Three short scenes starring @PiPi"
+```
+
+Every command outputs JSON on `stdout` (or JSON error on `stderr` with non-zero exit code). You can also run `node apps/desktop/src/cli.mjs <command>` directly.
 
 ### Data and providers
 

@@ -16,7 +16,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { EffortPicker } from "./effort-picker";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { imagePreview, MAX_MEDIA_ITEMS, promptContent, textMediaParts, type MediaPart } from "./media";
-import { isLocalPictureModel, mediaToolModel, pictureAiOperation, type ToolSource } from "./media-tools";
+import { validateImageOperation, type ImageOperation } from "./image-tools";
+import { isLocalPictureModel, mediaToolModel, pictureAiOperation, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
+import { mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
 import { downloadPictureAiModel } from "@/hooks/use-picture-ai";
 import { localModelSize } from "@/components/ollama-settings";
 import { SpeechMenu } from "./speech-menu";
@@ -43,7 +45,7 @@ import { changeSdSettings, loadSdSettings, sdSettingsOf } from "@/lib/sd-setting
 import { canMakeVariationsFromProvenance, canUsePictureSetup, planVariationSlot, resolveSetupFromProvenance, validAspectRatio, variationSeeds } from "@/lib/image-canvas/provenance-setup";
 import { characterNameKey, type Character } from "@/lib/characters";
 import { isRemoteOllama } from "@/lib/ollama-url";
-import { desktopAgents, desktopOllama, desktopPictureAi, desktopSd, desktopVideo, type AgentToolResult, type DesktopVideoApi, type PictureAiModel } from "@/lib/desktop";
+import { desktopAgents, desktopLocal3d, desktopOllama, desktopPictureAi, desktopSd, desktopVideo, type AgentToolResult, type DesktopVideoApi, type PictureAiModel } from "@/lib/desktop";
 import { swipeDeleteThreshold, useSwipeToDelete } from "@/hooks/use-swipe-to-delete";
 import { agentEfforts, agentLabels, localAgentModel, runAgentChat } from "./agent-chat";
 import { saveAgentLimits } from "./agent-limits";
@@ -92,9 +94,12 @@ export type PromptHandle = {
   useSetup: (item: VisibleImage, canvasItems: VisibleImage[]) => Promise<void>;
   makeVariations: (item: VisibleImage, canvasItems: VisibleImage[]) => Promise<void>;
   generateAgain: (item: VisibleImage, canvasItems: VisibleImage[]) => Promise<void>;
+  isReady?: () => boolean;
+  isAgentActive?: () => boolean;
+  runTool?: (name: string, args: Record<string, unknown>, source?: "agent" | "external") => Promise<AgentToolResult>;
 };
 
-export function FloatingPrompt({ ref, canvasId = "default", loading = false, onAddToCanvas, onFocusFile, selection = [], onModelPreview, onDeselect, onSelectItems, onBusyChange, storyboardHost, storyboardOrigin = { x: 0, y: 0 }, videoBounds, onVideoItem, onRemoveFromCanvas }: { ref?: Ref<PromptHandle>; videoBounds?: { x: number; y: number; width: number; height: number } | null; onVideoItem?: (id: string | undefined) => void; onRemoveFromCanvas?: (ids: string[]) => void; storyboardHost?: HTMLElement | null; storyboardOrigin?: { x: number; y: number }; canvasId?: string; loading?: boolean; onAddToCanvas?: CanvasHandle["addFiles"]; onFocusFile?: (file: File) => void; selection?: VisibleImage[]; onModelPreview?: (id: string) => string; onDeselect?: (ids: string[]) => void; onSelectItems?: (ids: string[]) => void; onBusyChange?: (busy: boolean) => void }) {
+export function FloatingPrompt({ ref, canvasId = "default", loading = false, onAddToCanvas, onFocusFile, selection = [], getCanvasItems, onModelPreview, onDeselect, onSelectItems, onBusyChange, storyboardHost, storyboardOrigin = { x: 0, y: 0 }, videoBounds, onVideoItem, onRemoveFromCanvas }: { ref?: Ref<PromptHandle>; videoBounds?: { x: number; y: number; width: number; height: number } | null; onVideoItem?: (id: string | undefined) => void; onRemoveFromCanvas?: (ids: string[]) => void; storyboardHost?: HTMLElement | null; storyboardOrigin?: { x: number; y: number }; canvasId?: string; loading?: boolean; onAddToCanvas?: CanvasHandle["addFiles"]; onFocusFile?: (file: File) => void; selection?: VisibleImage[]; getCanvasItems?: () => VisibleImage[]; onModelPreview?: (id: string) => string; onDeselect?: (ids: string[]) => void; onSelectItems?: (ids: string[]) => void; onBusyChange?: (busy: boolean) => void }) {
   const panel = useRef<HTMLElement>(null);
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const storyboardInput = useRef<HTMLDivElement>(null);
@@ -208,8 +213,6 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
   const agentMessageIndex = useRef(0);
   const agentSelection = useRef<VisibleImage[] | null>(null);
   const agentCharacters = useRef<Awaited<ReturnType<typeof loadCharacterReferences>>>([]);
-  const toolQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const toolHandler = useRef<(name: string, args: Record<string, unknown>) => Promise<AgentToolResult>>(async () => ({ text: "" }));
   const mounted = useRef(true);
   const positionLoaded = useRef(false);
   const latestSelection = useRef(selection);
@@ -488,7 +491,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     setGenerations((current) => current.map((item) => item.id === id ? { ...item, ...change } : item));
   }
 
-  async function runTask(task: Generation, signal: AbortSignal, imageUrl?: string, images?: string[], sources?: ToolSource[]) {
+  async function runTask(task: Generation, signal: AbortSignal, imageUrl?: string, images?: string[], sources?: ToolSource[], addedIds?: string[]) {
     try {
       let summary = "";
       let sd: Generation["sd"];
@@ -500,7 +503,9 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
       let imported = candidates.length > 0;
       if (!imported && !summary) notifyError("No supported 3D model was returned. Download the result files to inspect them.");
       for (const file of candidates) {
-        if (!await addToCanvas(file, files, undefined, undefined, sd ? { ...task, sd } : task)) imported = false;
+        const addedId = await addToCanvas(file, files, undefined, undefined, sd ? { ...task, sd } : task);
+        if (addedId) addedIds?.push(addedId);
+        else imported = false;
       }
       if (imported) setExpanded((current) => current.filter((id) => id !== task.id));
       return summary || `${task.category} generated with ${task.model}: ${task.prompt}`;
@@ -730,6 +735,9 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     useSetup,
     makeVariations: (item, canvasItems) => runRecorded(item, canvasItems, false),
     generateAgain: (item, canvasItems) => runRecorded(item, canvasItems, true),
+    isReady: () => !!chatId && positionLoaded.current,
+    isAgentActive: () => !!active.current,
+    runTool: (name, args, source = "agent") => source === "external" ? runExternalTool(name, args) : runAgentTool(name, args),
   }));
 
   /** Tools a local agent can call (through the desktop MCP bridge): generate media and read the canvas selection. */
@@ -774,24 +782,279 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     if (outcome.includes(" did not complete: ")) throw new Error(outcome);
     return { text: outcome };
   }
-  toolHandler.current = runAgentTool;
 
-  useEffect(() => {
-    const bridge = desktopAgents();
-    if (!bridge) return;
-    return bridge.onTool(({ callId, name, args }) => {
-      // One at a time: generations share the canvas import step.
-      const controller = active.current;
-      toolQueue.current = toolQueue.current.then(() => {
-        if (!controller || active.current !== controller) throw new Error("The agent run ended");
-        controller.signal.throwIfAborted();
-        return toolHandler.current(name, args);
-      }).then(
-        (result) => bridge.toolResult(callId, result),
-        (cause) => bridge.toolResult(callId, { text: cause instanceof Error ? cause.message : "Tool failed", isError: true }),
-      );
-    });
-  }, []);
+  /** External background CLI tools: read state anytime, serialize generation/editing safely. */
+  async function runExternalTool(name: string, args: Record<string, unknown>): Promise<AgentToolResult> {
+    if (!chatId || !positionLoaded.current) throw new Error("Lomra prompt is still loading.");
+    const allItems = getCanvasItems?.() ?? latestSelection.current;
+    const selected = resolveBridgeSelection(args, latestSelection.current, allItems);
+    const selectedIds = new Set(selected.map((item) => item.id));
+    const selectedImages = selected.filter((item) => canvasFileKind(item.file) === "image");
+
+    if (name === "canvas_selection") {
+      const text = JSON.stringify({
+        selected: selected.map((item) => summarizeCanvasItem(item, selectedIds)),
+        models: { image: selectedModel(models, "picture") ?? null, video: selectedModel(models, "video") ?? null, "3d": threeDModel || null, llm: llm ?? null },
+        aspectRatio: aspectRatio || null,
+        ...(multiview && { multiview: { requirements: multiviewRequirements(threeDModel), images: selectedImages.map(({ file }, index) => ({ index, name: file.name })) } }),
+      });
+      if (args.include_images !== true) return { text };
+      if (selectedImages.length > MAX_MEDIA_ITEMS) throw new Error(`Select at most ${MAX_MEDIA_ITEMS} images per prompt.`);
+      const previewController = new AbortController();
+      const images = [];
+      for (const { file } of selectedImages) images.push(await imagePreview(file, previewController.signal));
+      return { text, images };
+    }
+
+    if (name === "list_models") {
+      const [sdInfo, local3dInfo, pictureInfo] = await Promise.all([
+        desktopSd()?.status().catch(() => null),
+        desktopLocal3d()?.status().catch(() => null),
+        desktopPictureAi()?.status().catch(() => null),
+      ]);
+      return {
+        text: JSON.stringify({
+          selected: {
+            picture: selectedModel(models, "picture") ?? null,
+            video: selectedModel(models, "video") ?? null,
+            three_d: threeDModel || null,
+            llm: llm ?? null,
+            aspectRatio: aspectRatio || null,
+          },
+          configuredProviders: {
+            openrouter: !!keys.openrouter,
+            fal: !!keys.fal,
+            google: !!keys.google,
+          },
+          sd: sdInfo ? {
+            supported: sdInfo.supported,
+            engine: sdInfo.engine,
+            models: sdInfo.models.map(({ id, name: modelName, installed, custom, localState, profile }) => ({
+              id: `${sdPrefix}${id}`, name: modelName, installed, custom, ...(localState ? { localState } : {}), profile: profile.id, capabilities: profile.capabilities,
+            })),
+          } : null,
+          local3d: local3dInfo ? {
+            supported: local3dInfo.supported,
+            engine: local3dInfo.engine,
+            models: local3dInfo.models.map(({ id, name: modelName, installed, fits, multiview: isMulti }) => ({
+              id: `${local3dPrefix}${id}`, name: modelName, installed, fits, multiview: isMulti,
+            })),
+          } : null,
+          pictureAi: pictureInfo ? {
+            supported: pictureInfo.supported,
+            models: pictureInfo.models.map(({ id, operation, name: modelName, installed }) => ({
+              id: `local-picture/${id}`, operation, name: modelName, installed,
+            })),
+          } : null,
+        }),
+      };
+    }
+
+    if (name === "storyboard_status") {
+      return {
+        text: JSON.stringify({
+          active: !!storyboard,
+          ownerChatId: boardOwner ?? null,
+          story: storyboard?.story ?? null,
+          characters: storyboard?.characters ?? [],
+          shots: storyboard?.shots ?? [],
+          videoItemId: storyboard?.videoItemId ?? null,
+          storyImagesCount: storyImages.length,
+        }),
+      };
+    }
+
+    if (active.current) throw new Error("Lomra is busy with an active generation.");
+
+    if (name === "select_models") {
+      const merged = mergeSelectedModels(models, args);
+      await saveSetting("selected-models", merged.nextModels);
+      setModels(merged.nextModels);
+      if (merged.nextAspectRatio !== undefined) setAspectRatio(merged.nextAspectRatio);
+      return {
+        text: JSON.stringify({
+          selected: merged.selected,
+          aspectRatio: (merged.nextAspectRatio ?? aspectRatio) || null,
+        }),
+      };
+    }
+
+    const controller = new AbortController();
+    active.current = controller;
+    try {
+      if (name === "generate_image" || name === "generate_video" || name === "generate_3d") {
+        const category = ({ generate_image: "picture", generate_video: "video", generate_3d: "3d" } as Record<string, Category>)[name];
+        const text = typeof args.prompt === "string" ? args.prompt.trim().slice(0, 4000) : "";
+        if (!text) throw new Error("A prompt is required.");
+        const kind = category === "picture" ? "image" : category;
+        const model = typeof args.model === "string" && args.model.trim() ? args.model.trim() : selectedModel(models, category);
+        if (!model) throw new Error(`No ${kind} model is selected. Pass model or select one first.`);
+        if (category === "3d" && !isLocal3dModel(model) && !keys.fal) throw new Error("A Fal API key is required for hosted 3D generation.");
+        const characters = await loadCharacterReferences(text, controller.signal);
+        const needsViews = category === "3d" && isMultiview(model);
+        const content = await promptContent(text, needsViews ? selectedImages : selected, controller.signal, onModelPreview);
+        const images = Array.isArray(content) ? content.filter((part) => part.type === "image_url") : [];
+        const views = needsViews ? resolveMultiview(model, args.viewIndices, images.map(({ image_url }, index) => ({ url: image_url.url, name: selectedImages[index].file.name }))) : undefined;
+        if (category === "3d" && !needsViews && requiresImage(model) && images.length !== 1) throw new Error("This 3D model needs exactly one image.");
+        const ratio = typeof args.aspect_ratio === "string" ? args.aspect_ratio.slice(0, 16) : (category === "picture" && aspectRatio ? aspectRatio : undefined);
+        const duration = category === "video" && typeof args.duration === "number" && Number.isFinite(args.duration) ? args.duration : undefined;
+        const { task, images: generationImages } = characterGeneration(
+          { category, prompt: text, ...(ratio ? { aspectRatio: ratio } : {}), ...(duration ? { duration } : {}), id: crypto.randomUUID(), model, status: "Queued", views, canvasInputs: canvasInputNames(needsViews ? selectedImages : selected) },
+          images.map((image) => image.image_url.url), characters, sd.status,
+        );
+        setGenerations((current) => [...current, task]);
+        setExpanded((current) => [...current, task.id]);
+        setStatus(`Generating · ${kind} · ${model}`);
+        const addedIds: string[] = [];
+        const outcome = await runTask(task, controller.signal, images.length === 1 ? images[0].image_url.url : undefined, generationImages, selected, addedIds);
+        if (outcome.includes(" did not complete: ")) throw new Error(outcome);
+        await saves.current;
+        return { text: JSON.stringify({ summary: outcome, model, items: summarizeAddedItems(addedIds, getCanvasItems?.() ?? []) }) };
+      }
+
+      if (name === "remove_background" || name === "upscale_image") {
+        if (selectedImages.length !== 1) throw new Error("Select or specify exactly one image via item_id.");
+        const mediaTool: MediaTool = name === "remove_background"
+          ? { name: "remove_background", image_index: 0 }
+          : { name: "upscale_image", image_index: 0, scale: args.scale === 4 ? 4 : 2 };
+        validateMediaTool(mediaTool);
+        const op = pictureAiOperation(mediaTool);
+        const pictureStatus = await desktopPictureAi()?.status().catch(() => undefined);
+        const localModel = op ? pictureStatus?.models.find((m) => m.operation === op && m.installed) : undefined;
+        const model = mediaToolModel(mediaTool, localModel?.id);
+        if (!isLocalPictureModel(model) && !keys.fal) {
+          throw new Error("Download the local Picture AI model in Settings -> Local models or enter a Fal API key first.");
+        }
+        const content = await promptContent("", selectedImages, controller.signal);
+        const urls = Array.isArray(content) ? content.filter((p) => p.type === "image_url").map((p) => p.image_url.url) : [];
+        const task: Generation = {
+          id: crypto.randomUUID(), category: "picture", model, status: "Queued",
+          prompt: name === "remove_background" ? "Remove background" : `Upscale ${mediaTool.name === "upscale_image" ? mediaTool.scale : 2}x`,
+          mediaTool, canvasInputs: canvasInputNames(selectedImages),
+        };
+        setGenerations((current) => [...current, task]);
+        setStatus(`Generating · ${task.prompt}`);
+        const addedIds: string[] = [];
+        const outcome = await runTask(task, controller.signal, urls[0], urls, selectedImages, addedIds);
+        if (outcome.includes(" did not complete: ")) throw new Error(outcome);
+        await saves.current;
+        return { text: JSON.stringify({ summary: outcome, model, items: summarizeAddedItems(addedIds, getCanvasItems?.() ?? []) }) };
+      }
+
+      if (name === "crop_image") {
+        if (selectedImages.length !== 1) throw new Error("Select or specify exactly one image via item_id.");
+        const operation: ImageOperation = {
+          image_index: 0,
+          regions: args.regions as ImageOperation["regions"],
+          ...(args.padding !== undefined ? { padding: args.padding as number } : {}),
+          ...(args.width !== undefined ? { width: args.width as number } : {}),
+          ...(args.height !== undefined ? { height: args.height as number } : {}),
+          ...(args.rotate !== undefined ? { rotate: args.rotate as number } : {}),
+          ...(args.flip !== undefined ? { flip: args.flip as boolean } : {}),
+        };
+        validateImageOperation(operation);
+        const content = await promptContent("", selectedImages, controller.signal);
+        const urls = Array.isArray(content) ? content.filter((p) => p.type === "image_url").map((p) => p.image_url.url) : [];
+        const task: Generation = {
+          id: crypto.randomUUID(), category: "picture", model: "Local image tools", status: "Queued",
+          prompt: "Crop / transform image", operation, canvasInputs: canvasInputNames(selectedImages),
+        };
+        setGenerations((current) => [...current, task]);
+        setStatus("Generating · Processing image");
+        const addedIds: string[] = [];
+        const outcome = await runTask(task, controller.signal, urls[0], urls, selectedImages, addedIds);
+        if (outcome.includes(" did not complete: ")) throw new Error(outcome);
+        await saves.current;
+        return { text: JSON.stringify({ summary: outcome, items: summarizeAddedItems(addedIds, getCanvasItems?.() ?? []) }) };
+      }
+
+      if (name === "inspect_3d" || name === "optimize_3d" || name === "render_3d_views") {
+        const selected3d = selected.filter((item) => canvasFileKind(item.file) === "3d");
+        if (selected3d.length !== 1) throw new Error("Select or specify exactly one GLB model via item_id.");
+        const mediaTool: MediaTool = name === "inspect_3d"
+          ? { name: "inspect_3d", model_index: 0 }
+          : name === "optimize_3d"
+            ? {
+                name: "optimize_3d", model_index: 0,
+                ...(args.max_texture_size !== undefined ? { max_texture_size: args.max_texture_size as number } : {}),
+                ...(args.target_triangles !== undefined ? { target_triangles: args.target_triangles as number } : {}),
+                ...(args.language !== undefined ? { language: args.language as "en" | "th" } : {}),
+              }
+            : { name: "render_3d_views", model_index: 0, views: Array.isArray(args.views) ? (args.views as string[]) : ["front", "right", "back", "left"] };
+        validateMediaTool(mediaTool);
+        const loaded3d = await Promise.all(selected3d.map(async (item) => ({
+          file: isCanvasFilePending(item.file) ? await loadCanvasFile(item) : item.file,
+          url: item.url,
+        })));
+        const task: Generation = {
+          id: crypto.randomUUID(), category: name === "render_3d_views" ? "picture" : "3d",
+          model: "Local media tools", status: "Queued", prompt: name, mediaTool, canvasInputs: canvasInputNames(selected3d),
+        };
+        setGenerations((current) => [...current, task]);
+        setStatus(`Generating · ${name}`);
+        const addedIds: string[] = [];
+        const outcome = await runTask(task, controller.signal, undefined, undefined, loaded3d, addedIds);
+        if (outcome.includes(" did not complete: ")) throw new Error(outcome);
+        await saves.current;
+        return { text: JSON.stringify({ summary: outcome, items: summarizeAddedItems(addedIds, getCanvasItems?.() ?? []) }) };
+      }
+
+      if (name === "storyboard_draft") {
+        const text = typeof args.prompt === "string" ? args.prompt.trim() : "";
+        if (!text) throw new Error("A story prompt is required.");
+        setStatus("Generating · Refining story");
+        const drafted = await refineStoryWork(text, selectedImages, !chatStoryboard, controller.signal);
+        await saves.current;
+        return { text: JSON.stringify(drafted) };
+      }
+
+      if (name === "storyboard_draft_shots") {
+        if (!storyboard?.story?.trim()) throw new Error("Draft a storyboard story first.");
+        setStatus("Generating · Drafting shots");
+        const drafted = await makeShotsWork(storyboard, controller.signal);
+        await saves.current;
+        return { text: JSON.stringify(drafted) };
+      }
+
+      if (name === "storyboard_generate_shot") {
+        const idx = args.shot_index;
+        if (typeof idx !== "number" || !Number.isInteger(idx) || idx < 0 || !storyboard?.shots?.[idx]) {
+          throw new Error("Invalid or missing shot_index.");
+        }
+        const shot = storyboard.shots[idx];
+        if (!shot.description.trim()) throw new Error(`Shot ${idx} needs a description.`);
+        if (shot.image !== null) throw new Error(`Shot ${idx} uses an attached reference image.`);
+        if (shot.generatedId) {
+          return { text: JSON.stringify({ shotIndex: idx, generatedId: shot.generatedId, alreadyGenerated: true }) };
+        }
+        setStatus(`Generating image for shot ${idx + 1}…`);
+        const generatedId = await renderShot(idx, storyboard, controller.signal);
+        editShot(idx, { generatedId });
+        await saves.current;
+        return { text: JSON.stringify({ shotIndex: idx, generatedId }) };
+      }
+
+      if (name === "storyboard_make_video") {
+        const bridge = desktopVideo();
+        if (!bridge || !storyboard?.shots?.length) throw new Error("Draft storyboard shots before making a video.");
+        const preflight = await preflightStoryboardVideo({
+          story: storyboard, videoModel, pictureModel, keys, storyImages,
+          desktopVideo: bridge, desktopAgents: desktopAgents(), desktopSd: desktopSd(), storageFile,
+        });
+        if (!preflight.ok) throw new Error(preflight.blockers.map(({ message }) => message).join("\n"));
+        if (preflight.toolBytes > 0) throw new Error("Download the video tool (ffmpeg) in Lomra's Make video dialog first.");
+        setStatus("Generating · Preparing video");
+        const result = await makeStoryboardVideoWork(bridge, storyboard, videoModel, controller.signal);
+        await saves.current;
+        return { text: JSON.stringify(result) };
+      }
+
+      throw new Error(`Unknown tool: ${name}`);
+    } finally {
+      active.current = null;
+      setStatus("");
+    }
+  }
 
   async function submitMessage(signal: AbortSignal) {
     const images = [];
@@ -947,48 +1210,59 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     return storyboardChat(llm, instruction, text, images, signal);
   }
 
+  async function refineStoryWork(text: string, rawReferences: VisibleImage[], startFresh: boolean, signal: AbortSignal) {
+    const prior = startFresh ? [] : history;
+    const references = prior.length ? [] : rawReferences.filter(({ file }) => canvasFileKind(file) === "image");
+    if (references.length > MAX_MEDIA_ITEMS) throw new Error(`Select at most ${MAX_MEDIA_ITEMS} images for a storyboard.`);
+    const images = prior.length ? [...storyImages] : await Promise.all(references.map(async ({ file }) => ({
+      name: file.name.slice(0, 512) || "Selected image", url: await imagePreview(file, signal),
+    })));
+    const mentioned = await loadCharacterReferences(text, signal, true);
+    const imported = mentioned.map(({ character, url }): StoryCharacter => {
+      const label = `@${character.name}`;
+      const saved = images.findIndex((image) => image.name === label && image.url === url);
+      const image = saved >= 0 ? saved : images.push({ name: label, url }) - 1;
+      return { name: character.name, notes: character.notes.slice(0, storyCharacterNotesLimit), image };
+    });
+    if (images.length > MAX_MEDIA_ITEMS) throw new Error(`A storyboard can use up to ${MAX_MEDIA_ITEMS} selected images and @Character references combined.`);
+    const cast = mergeStoryCharacters(chatStoryboard?.characters ?? [], imported);
+    const input = JSON.stringify({ userRequest: text, currentDraft: chatStoryboard?.story ?? "", cast: cast.map(({ name, notes, image }) => ({ name, notes, image })) });
+    const reply = storyReply(await storyboardCompletion(draftStoryInstruction, input, images, signal, prior), images.length);
+    signal.throwIfAborted();
+    const owner = startFresh && (history.length || generations.length) ? openChat() : chatId;
+    setChatExpanded(["chat"]);
+    const conversation: ConversationMessage[] = [...prior, { role: "user", content: text, ...(hasPromptBadges && !startFresh && { display: draft.trim() }) }, { role: "assistant", content: reply.reply }];
+    if (images.length) conversation[0] = { ...conversation[0], images };
+    const nextBoard: Storyboard = { ...chatStoryboard, story: reply.story, characters: mergeStoryCharacters(cast, reply.characters) };
+    setHistory(conversation);
+    setStoryboard(nextBoard);
+    setBoardOwner(owner);
+    setStoryImages(images);
+    if (!startFresh) setDraft("");
+    if (references.length) onDeselect?.(references.map(({ id }) => id));
+    return { ownerChatId: owner, story: nextBoard.story, characters: nextBoard.characters ?? [] };
+  }
+
   async function refineStory() {
     await runStoryboard("Generating · Refining story", async (signal) => {
-      const text = prompt.trim();
-      const prior = storyboardQueued ? [] : history;
-      const references = prior.length ? [] : selection.filter(({ file }) => canvasFileKind(file) === "image");
-      if (references.length > MAX_MEDIA_ITEMS) throw new Error(`Select at most ${MAX_MEDIA_ITEMS} images for a storyboard.`);
-      const images = prior.length ? [...storyImages] : await Promise.all(references.map(async ({ file }) => ({
-        name: file.name.slice(0, 512) || "Selected image", url: await imagePreview(file, signal),
-      })));
-      const mentioned = await loadCharacterReferences(text, signal, true);
-      const imported = mentioned.map(({ character, url }): StoryCharacter => {
-        const label = `@${character.name}`;
-        const saved = images.findIndex((image) => image.name === label && image.url === url);
-        const image = saved >= 0 ? saved : images.push({ name: label, url }) - 1;
-        return { name: character.name, notes: character.notes.slice(0, storyCharacterNotesLimit), image };
-      });
-      if (images.length > MAX_MEDIA_ITEMS) throw new Error(`A storyboard can use up to ${MAX_MEDIA_ITEMS} selected images and @Character references combined.`);
-      const cast = mergeStoryCharacters(chatStoryboard?.characters ?? [], imported);
-      const input = JSON.stringify({ userRequest: text, currentDraft: chatStoryboard?.story ?? "", cast: cast.map(({ name, notes, image }) => ({ name, notes, image })) });
-      const reply = storyReply(await storyboardCompletion(draftStoryInstruction, input, images, signal, prior), images.length);
-      signal.throwIfAborted();
-      const owner = storyboardQueued && (history.length || generations.length) ? openChat() : chatId;
-      setChatExpanded(["chat"]);
-      const conversation: ConversationMessage[] = [...prior, { role: "user", content: text, ...(hasPromptBadges && { display: draft.trim() }) }, { role: "assistant", content: reply.reply }];
-      if (images.length) conversation[0] = { ...conversation[0], images };
-      setHistory(conversation);
-      setStoryboard({ ...chatStoryboard, story: reply.story, characters: mergeStoryCharacters(cast, reply.characters) });
-      setBoardOwner(owner);
-      setStoryImages(images);
-      setDraft("");
-      if (references.length) onDeselect?.(references.map(({ id }) => id));
+      await refineStoryWork(prompt.trim(), selection, storyboardQueued, signal);
     });
+  }
+
+  async function makeShotsWork(story: Storyboard, signal: AbortSignal) {
+    const characters = story.characters ?? [];
+    const input = JSON.stringify({ story: story.story, cast: characters.map(({ name, notes, image }, index) => ({ index, name, notes, image })) });
+    const shots = draftedShots(await storyboardCompletion(draftShotsInstruction, input, storyImages, signal), storyImages.length, characters);
+    signal.throwIfAborted();
+    const nextBoard = ensureShotIds({ ...story, shots });
+    setStoryboard(nextBoard);
+    return { story: nextBoard.story, characters, shots: nextBoard.shots ?? [] };
   }
 
   async function makeShots(story: Storyboard) {
     if (!story.story.trim()) return;
     await runStoryboard("Generating · Drafting shots", async (signal) => {
-      const characters = story.characters ?? [];
-      const input = JSON.stringify({ story: story.story, cast: characters.map(({ name, notes, image }, index) => ({ index, name, notes, image })) });
-      const shots = draftedShots(await storyboardCompletion(draftShotsInstruction, input, storyImages, signal), storyImages.length, characters);
-      signal.throwIfAborted();
-      setStoryboard(ensureShotIds({ ...story, shots }));
+      await makeShotsWork(story, signal);
     });
   }
 
@@ -1285,6 +1559,46 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     }
   }
 
+  async function makeStoryboardVideoWork(bridge: DesktopVideoApi, story: Storyboard, model: string, signal: AbortSignal) {
+    await ensureVideoTool(bridge, signal, () => {
+      setVideoPlan(null);
+      setStartingVideoDownload(false);
+    });
+    const shots = [...story.shots!];
+    for (const [index, first] of shots.entries()) {
+      signal.throwIfAborted();
+      const label = `Shot ${index + 1} of ${shots.length}`;
+      if (selectedShotTake(first)) continue;
+      let shot = first;
+      if (shot.image === null && !shot.generatedId) {
+        if (!shot.description.trim()) throw new Error(`Shot ${index + 1} needs a description.`);
+        setStatus(`Generating · ${label} · Drawing the picture`);
+        const generatedId = await renderShot(index, { ...story, shots }, signal);
+        if (shot.id) updateShotById(shot.id, (current) => ({ ...current, generatedId }));
+        shot = { ...shot, generatedId };
+      }
+      setStatus(`Generating · Clip ${index + 1} of ${shots.length}`);
+      const take = await createTake(shot, model, `Storyboard clip ${index + 1}`, signal, story.timeline?.aspectRatio);
+      shots[index] = { ...shot, selectedTakeId: take.fileId, videoId: take.fileId };
+    }
+    const blob = await renderStoryboardPlan(bridge, resolveStoryboardTimeline({ ...story, shots }), signal);
+    signal.throwIfAborted();
+    const url = URL.createObjectURL(blob);
+    try {
+      const frame = shotsFrame(shots.map((shot, index) => shot.position ?? defaultSpot(index)));
+      const base = { x: origin.x, y: origin.y };
+      const itemId = await addToCanvas({ url, name: "Storyboard", kind: "video" }, [], signal, { x: base.x + frame.left + frame.width + 100, y: base.y + frame.anchorY });
+      if (!itemId) throw new Error("Could not add the video to the canvas.");
+      if (signal.aborted) {
+        onRemoveFromCanvas?.([itemId]);
+        signal.throwIfAborted();
+      }
+      if (story.videoItemId) onRemoveFromCanvas?.([story.videoItemId]);
+      setStoryboard((current) => current ? { ...current, videoItemId: itemId } : current);
+      return { videoItemId: itemId, shots };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
   // One clip per shot from its picture, then one video from all the clips. Finished pictures and clips stay on their shots, so a stopped run resumes.
   async function makeStoryboardVideo(story: Storyboard, model: string) {
     const bridge = desktopVideo();
@@ -1305,44 +1619,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     }
     if (preflight.toolBytes > 0) setStartingVideoDownload(true);
     else setVideoPlan(null);
-    await runStoryboard("Generating · Preparing video", async (signal) => {
-      await ensureVideoTool(bridge, signal, () => {
-        setVideoPlan(null);
-        setStartingVideoDownload(false);
-      });
-      const shots = [...story.shots!];
-      for (const [index, first] of shots.entries()) {
-        signal.throwIfAborted();
-        const label = `Shot ${index + 1} of ${shots.length}`;
-        if (selectedShotTake(first)) continue;
-        let shot = first;
-        if (shot.image === null && !shot.generatedId) {
-          if (!shot.description.trim()) throw new Error(`Shot ${index + 1} needs a description.`);
-          setStatus(`Generating · ${label} · Drawing the picture`);
-          const generatedId = await renderShot(index, { ...story, shots }, signal);
-          if (shot.id) updateShotById(shot.id, (current) => ({ ...current, generatedId }));
-          shot = { ...shot, generatedId };
-        }
-        setStatus(`Generating · Clip ${index + 1} of ${shots.length}`);
-        const take = await createTake(shot, model, `Storyboard clip ${index + 1}`, signal, story.timeline?.aspectRatio);
-        shots[index] = { ...shot, selectedTakeId: take.fileId, videoId: take.fileId };
-      }
-      const blob = await renderStoryboardPlan(bridge, resolveStoryboardTimeline({ ...story, shots }), signal);
-      signal.throwIfAborted();
-      const url = URL.createObjectURL(blob);
-      try {
-        const frame = shotsFrame(shots.map((shot, index) => shot.position ?? defaultSpot(index)));
-        const base = { x: origin.x, y: origin.y };
-        const itemId = await addToCanvas({ url, name: "Storyboard", kind: "video" }, [], signal, { x: base.x + frame.left + frame.width + 100, y: base.y + frame.anchorY });
-        if (!itemId) throw new Error("Could not add the video to the canvas.");
-        if (signal.aborted) {
-          onRemoveFromCanvas?.([itemId]);
-          signal.throwIfAborted();
-        }
-        if (story.videoItemId) onRemoveFromCanvas?.([story.videoItemId]);
-        setStoryboard((current) => current ? { ...current, videoItemId: itemId } : current);
-      } finally { URL.revokeObjectURL(url); }
-    }, (message) => {
+    await runStoryboard("Generating · Preparing video", (signal) => makeStoryboardVideoWork(bridge, story, model, signal).then(() => undefined), (message) => {
       setVideoPlan(null);
       if (message) setVideoError({ owner: boardOwner, message });
     });
