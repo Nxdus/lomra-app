@@ -52,7 +52,7 @@ bun run --cwd apps/desktop cli import C:\path\to\reference.png
 bun run --cwd apps/desktop cli call save_character --name PiPi --path C:\path\to\reference.png --notes "Mascot"
 bun run --cwd apps/desktop cli characters
 
-# Inspect / select models and generate media (sync or async + poll)
+# Inspect / select models (active, local, cloud, and browser with capabilities) and generate media (sync or async + poll)
 bun run --cwd apps/desktop cli models
 bun run --cwd apps/desktop cli call select_models --picture sd/sd-turbo --aspect-ratio 1:1
 bun run --cwd apps/desktop cli generate "Studio portrait of @PiPi"

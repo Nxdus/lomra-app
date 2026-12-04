@@ -398,6 +398,21 @@ test("local and hosted picture generation enforces profile capabilities and forw
     await assert.rejects(generate({ id: "11111111-1111-1111-1111-111111111112", category: "picture", prompt: "fox", model: "sd/no-inpaint", status: "Waiting" }, async () => ({}), new AbortController().signal, () => {}), /Select a picture/);
     await assert.rejects(generate({ id: "11111111-1111-1111-1111-111111111113", category: "picture", prompt: "fox", model: "sd/no-inpaint", sdEdit: { mask: picture }, status: "Waiting" }, async () => ({}), new AbortController().signal, () => {}, picture, [picture]), /cannot edit a brushed area/);
     await assert.rejects(generate({ id: "g1", category: "picture", prompt: "fox", model: "google-ai/imagen-3", status: "Waiting" }, async () => ({}), new AbortController().signal, () => {}, picture, [picture]), /does not support reference images/);
+    const googleCalls: unknown[] = [];
+    const googleFiles = await generate(
+      { id: "g2", category: "picture", prompt: "fox", model: "google-ai/gemini-2.5-flash-image", aspectRatio: "1:1", status: "Waiting" },
+      async (provider, options) => {
+        googleCalls.push({ provider, options });
+        return { data: [{ b64_json: "AAAA", media_type: "image/png" }] };
+      },
+      new AbortController().signal,
+      () => {},
+      picture,
+      [picture],
+    );
+    assert.equal(googleFiles[0].url, "data:image/png;base64,AAAA");
+    assert.equal((googleCalls[0] as { provider: string; options: { images?: string[] } }).provider, "google");
+    assert.deepEqual((googleCalls[0] as { options: { images?: string[] } }).options.images, [picture]);
   } finally {
     browser.restore();
     changeSdSettings("sd-turbo", {});

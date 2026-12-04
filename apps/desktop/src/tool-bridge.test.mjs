@@ -51,7 +51,9 @@ test('the bridge serves authenticated health, tools, and async jobs', async () =
 
     const toolsRes = await fetch(`http://127.0.0.1:${port}/tools`, { headers: { authorization: `Bearer ${cliToken}` } });
     expect(toolsRes.status).toBe(200);
-    expect((await toolsRes.json()).tools.some((tool) => tool.name === 'import_file')).toBe(true);
+    const { tools } = await toolsRes.json();
+    expect(tools.some((tool) => tool.name === 'import_file')).toBe(true);
+    expect(tools.find((tool) => tool.name === 'list_models')?.description).toContain('cloud and browser');
 
     const startRes = await fetch(`http://127.0.0.1:${port}/call`, {
       method: 'POST',

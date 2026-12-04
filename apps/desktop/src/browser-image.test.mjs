@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
-import { generateBrowserImage } from './browser-image.mjs';
+import { generateBrowserImage, resolveChatGPTNavigation, safeUrl } from './browser-image.mjs';
 
 const home = 'https://chatgpt.com/';
 const url = `${home}c/created-chat`;
@@ -98,3 +98,95 @@ test('a missing thinking picker does not stop the image request', async () => {
     }))).rejects.toThrow('stop');
   expect(calls).toEqual(['Add files and more', 'Create image Visualize anything', 'Fill', 'Send']);
 }, 10_000);
+
+test('resolveChatGPTNavigation allows SPA composer/chat transitions and rejects auth or external redirects without leaking query tokens', () => {
+  expect(safeUrl('https://chatgpt.com/auth/login?code=secret#frag')).toBe('https://chatgpt.com/auth/login');
+  expect(resolveChatGPTNavigation('https://chatgpt.com/?model=gpt-5', home)).toEqual({ action: 'ok', url: 'https://chatgpt.com/?model=gpt-5' });
+  expect(resolveChatGPTNavigation('https://chatgpt.com/images', home)).toEqual({ action: 'ok', url: 'https://chatgpt.com/images' });
+  expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123?temp=1', home)).toEqual({
+    action: 'ok', url: 'https://chatgpt.com/c/abc-123?temp=1', enteredConversation: true,
+  });
+  expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123?view=image', 'https://chatgpt.com/c/abc-123')).toEqual({
+    action: 'ok', url: 'https://chatgpt.com/c/abc-123?view=image',
+  });
+
+  const switchedChat = resolveChatGPTNavigation('https://chatgpt.com/c/other-999', 'https://chatgpt.com/c/abc-123');
+  expect(switchedChat.action).toBe('error');
+  expect(switchedChat.reason).toContain('https://chatgpt.com/c/abc-123 -> https://chatgpt.com/c/other-999');
+
+  const initialAuth = resolveChatGPTNavigation('https://chatgpt.com/auth/login?token=secret', home, { allowSignIn: true });
+  expect(initialAuth.action).toBe('sign-in');
+  expect(initialAuth.reason).toContain('https://chatgpt.com/auth/login');
+  expect(initialAuth.reason).not.toContain('secret');
+
+  const midRequestAuth = resolveChatGPTNavigation('https://chatgpt.com/auth/login?token=secret', 'https://chatgpt.com/c/abc-123');
+  expect(midRequestAuth.action).toBe('error');
+  expect(midRequestAuth.reason).toContain('https://chatgpt.com/auth/login');
+  expect(midRequestAuth.reason).not.toContain('secret');
+
+  const leftSite = resolveChatGPTNavigation('https://example.com/landing?sid=cookie123', home);
+  expect(leftSite.action).toBe('error');
+  expect(leftSite.reason).toContain('https://example.com/landing');
+  expect(leftSite.reason).not.toContain('cookie123');
+});
+
+test('ChatGPT tracks fresh chat creation when URL transitions through /images and /c/<id> before and after Send', async () => {
+  const imagesUrl = 'https://chatgpt.com/images?hints=image';
+  const calls = [];
+  let stage = 'promo';
+  const result = await generateBrowserImage(
+    { prompt: 'A blue circle', images: [image], aspectRatio: '1:1' },
+    new AbortController().signal,
+    async () => ({
+      async state() {
+        if (stage === 'promo') return { url: home, nodes: [node('Not now'), node('Try it')] };
+        if (stage === 'home') return { url: `${home}?model=auto`, nodes: [node('Ask ChatGPT', 'textbox'), node('Add files and more')] };
+        if (stage === 'menu') return { url: `${home}?model=auto`, nodes: [node('Ask ChatGPT', 'textbox'), node('Create image')] };
+        if (stage === 'images') return { url: imagesUrl, nodes: [node('Ask ChatGPT', 'textbox'), node('Heavy'), node('Send')] };
+        if (stage === 'draft-chat') return { url: url, nodes: [node('Generated image 1')] };
+        if (stage === 'viewer') return { url: url, nodes: [node('Download')] };
+        return { url: url, nodes: [node('Close viewer'), node('Archive', 'menuitem')] };
+      },
+      async click(control, current) {
+        calls.push([control.name.value, safeUrl(current)]);
+        if (control.name.value === 'Try it') throw new Error('Should not click Try it');
+        if (control.name.value === 'Not now') stage = 'home';
+        else if (control.name.value === 'Add files and more') stage = 'menu';
+        else if (control.name.value === 'Create image') stage = 'images';
+        else if (control.name.value === 'Send') stage = 'draft-chat';
+        else if (control.name.value === 'Generated image 1') stage = 'viewer';
+        else if (control.name.value === 'Close viewer') stage = 'archive';
+        else if (control.name.value === 'Archive') stage = 'done';
+      },
+      async clear() {},
+      async upload() {},
+      async fill(_control, current) { expect(safeUrl(current)).toBe('https://chatgpt.com/images'); },
+      async download(_control, current, output) { expect(current).toBe(url); stage = 'archive'; await writeFile(output, Buffer.from(png, 'base64')); },
+      async openArchiveMenu() { return false; },
+      close() {},
+    }),
+  );
+  expect(result.image).toBe(image);
+  expect(calls.some(([name]) => name === 'Not now')).toBe(true);
+  expect(calls.some(([name]) => name === 'Try it')).toBe(false);
+}, 10_000);
+
+test('ChatGPT auth redirect triggers signIn initially and fails clearly with safe URL mid-request', async () => {
+  let signedIn = false;
+  let step = 0;
+  await expect(generateBrowserImage(
+    { prompt: 'A blue circle', images: [] },
+    new AbortController().signal,
+    async () => ({
+      async state() {
+        if (!signedIn) return { url: 'https://chatgpt.com/auth/login?code=secret-token', nodes: [] };
+        if (step === 0) return { url: home, nodes: [node('Ask ChatGPT', 'textbox'), node('Add files and more')] };
+        return { url: 'https://chatgpt.com/auth/login?session=secret-cookie', nodes: [] };
+      },
+      async signIn() { signedIn = true; return true; },
+      async click() { step++; },
+      async clear() {},
+      close() {},
+    }),
+  )).rejects.toThrow(/^ChatGPT redirected to sign-in \(https:\/\/chatgpt\.com\/auth\/login\)\./);
+});

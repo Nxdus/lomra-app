@@ -1,7 +1,7 @@
 import { BrowserWindow } from 'electron';
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { sameUrl } from './browser-image.mjs';
+import { resolveChatGPTNavigation, safeUrl, sameUrl } from './browser-image.mjs';
 
 // Debugging aid: LOMRA_SHOW_CHATGPT=1 keeps the browser window visible and leaves it open after the run.
 const debug = process.env.LOMRA_SHOW_CHATGPT === '1';
@@ -113,7 +113,13 @@ async function open(signal) {
   };
   const guard = url => {
     signal.throwIfAborted();
-    if (!sameUrl(contents.getURL(), url)) throw new Error(`The ${site.name} page navigated away from this request.`);
+    const current = contents.getURL();
+    if (site.name === 'ChatGPT') {
+      const nav = resolveChatGPTNavigation(current, url);
+      if (nav.action !== 'ok') throw new Error(nav.reason);
+      return;
+    }
+    if (!sameUrl(current, url)) throw new Error(`The ${site.name} page navigated away from this request (${safeUrl(current)}).`);
   };
   async function act(node, url, operation) {
     guard(url);

@@ -18,8 +18,62 @@ const KNOWN_VEO = [
 ];
 
 export const VEO_MODEL = /^veo-[a-z0-9.-]+$/;
+export const GEMINI_MODEL = /^gemini-[a-z0-9.-]+$/;
 /** Gemini Omni makes video through the Interactions API (one synchronous call), not `predictLongRunning`. */
 export const OMNI_MODEL = /^gemini-omni-[a-z0-9.-]+$/;
+
+/** Native `generateContent` request for Gemini image models (supports text, up to 10 inline reference images, and aspect ratio). */
+export function geminiImageRequest(prompt: string, images: string[] = [], aspectRatio?: string) {
+  const parts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[] = [];
+  for (const image of images) {
+    const frame = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(image);
+    if (!frame) continue;
+    parts.push({ inlineData: { mimeType: frame[1], data: frame[2] } });
+  }
+  parts.push({ text: prompt });
+  return {
+    contents: [{ role: "user", parts }],
+    generationConfig: {
+      responseModalities: ["TEXT", "IMAGE"],
+      ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
+    },
+  };
+}
+
+/** Extracts generated `inlineData` images and optional token usage from a Gemini `generateContent` response. */
+export function geminiImageResponse(result: unknown): {
+  data: { b64_json: string; media_type: string }[];
+  text?: string;
+  usage?: { prompt_tokens: number; completion_tokens: number };
+} {
+  const res = result as {
+    candidates?: { content?: { parts?: Record<string, unknown>[] } }[];
+    usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown };
+  };
+  const data: { b64_json: string; media_type: string }[] = [];
+  const texts: string[] = [];
+  for (const candidate of res?.candidates ?? []) {
+    for (const part of candidate?.content?.parts ?? []) {
+      if (!part || typeof part !== "object") continue;
+      const inline = (part.inlineData ?? part.inline_data) as { mimeType?: unknown; mime_type?: unknown; data?: unknown } | undefined;
+      const mime = typeof inline?.mimeType === "string" ? inline.mimeType : typeof inline?.mime_type === "string" ? inline.mime_type : undefined;
+      if (mime && /^image\/(png|jpeg|webp|gif)$/.test(mime) && typeof inline?.data === "string" && inline.data) {
+        data.push({ b64_json: inline.data, media_type: mime });
+      } else if (typeof part.text === "string" && part.text.trim()) {
+        texts.push(part.text.trim());
+      }
+    }
+  }
+  const promptTokens = typeof res?.usageMetadata?.promptTokenCount === "number" ? res.usageMetadata.promptTokenCount : undefined;
+  const completionTokens = typeof res?.usageMetadata?.candidatesTokenCount === "number" ? res.usageMetadata.candidatesTokenCount : undefined;
+  return {
+    data,
+    ...(texts.length ? { text: texts.join(" ").slice(0, 300) } : {}),
+    ...(promptTokens !== undefined || completionTokens !== undefined
+      ? { usage: { prompt_tokens: promptTokens ?? 0, completion_tokens: completionTokens ?? 0 } }
+      : {}),
+  };
+}
 
 /** Interactions request for an Omni video; the output is delivered as a Files API URI so it can be polled and downloaded. */
 export function omniRequest(model: string, prompt: string, image?: string, aspectRatio?: string, duration?: number) {
