@@ -1,6 +1,6 @@
 // @ts-expect-error Bun provides this module at test runtime; Next.js does not load it.
 import { expect, test } from "bun:test";
-import { googleModels, googleTools } from "./google";
+import { geminiImageRequest, geminiImageResponse, googleModels, googleTools } from "./google";
 
 test("keeps usable Gemini chat and image models only", () => {
   const generate = ["generateContent"];
@@ -29,4 +29,46 @@ test("keeps usable Gemini chat and image models only", () => {
 test("removes schema keywords Gemini does not accept", () => {
   expect(googleTools([{ type: "object", additionalProperties: false, properties: { n: { type: "number", minimum: 0, exclusiveMinimum: 0, multipleOf: 0.5 }, k: { type: "integer", anyOf: [{ const: 0 }] } } }]))
     .toEqual([{ type: "object", properties: { n: { type: "number", minimum: 0 }, k: { type: "integer" } } }]);
+});
+
+test("builds Gemini native generateContent image request with inlineData references and parses inline image responses", () => {
+  const payload = geminiImageRequest(
+    "Draw @Unkhao",
+    ["data:image/png;base64,AAAA", "data:image/jpeg;base64,BBBB"],
+    "16:9",
+  );
+  expect(payload).toEqual({
+    contents: [{
+      role: "user",
+      parts: [
+        { inlineData: { mimeType: "image/png", data: "AAAA" } },
+        { inlineData: { mimeType: "image/jpeg", data: "BBBB" } },
+        { text: "Draw @Unkhao" },
+      ],
+    }],
+    generationConfig: {
+      responseModalities: ["TEXT", "IMAGE"],
+      imageConfig: { aspectRatio: "16:9" },
+    },
+  });
+
+  expect(geminiImageResponse({
+    candidates: [{
+      content: {
+        parts: [
+          { text: "Here is the image." },
+          { inlineData: { mimeType: "image/png", data: "CCCC" } },
+          { inline_data: { mime_type: "image/webp", data: "DDDD" } },
+        ],
+      },
+    }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 25 },
+  })).toEqual({
+    data: [
+      { b64_json: "CCCC", media_type: "image/png" },
+      { b64_json: "DDDD", media_type: "image/webp" },
+    ],
+    text: "Here is the image.",
+    usage: { prompt_tokens: 10, completion_tokens: 25 },
+  });
 });

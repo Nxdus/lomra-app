@@ -102,7 +102,7 @@ test("pictureCapabilities reports hosted and Google picture model capabilities",
   expect(google.referencePictures).toBe(false);
   expect(google.maxInputImages).toBe(0);
 
-  for (const hosted of ["openrouter/openai/gpt-image-1", "chatgpt-browser/create-image", "gemini-browser/create-image"]) {
+  for (const hosted of ["openrouter/openai/gpt-image-1", "chatgpt-browser/create-image", "gemini-browser/create-image", "google-ai/gemini-2.5-flash-image", "google-ai/gemini-nano-banana-2.1"]) {
     const caps = pictureCapabilities(hosted, status);
     expect(caps.textToImage).toBe(true);
     expect(caps.imageToImage).toBe(true);

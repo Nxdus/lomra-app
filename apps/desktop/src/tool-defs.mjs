@@ -176,7 +176,7 @@ export const toolDefs = [
   },
   {
     name: 'list_models',
-    description: 'List the currently selected models, aspect ratio, local SD/3D/Picture AI model statuses, and whether API providers are configured (never returns API keys).',
+    description: 'List the currently selected models, aspect ratio, local SD/3D/Picture AI model statuses, available cloud and browser picture/video/3D models with capabilities, and whether API providers are configured (never returns API keys).',
     inputSchema: { type: 'object', properties: {} },
   },
   {

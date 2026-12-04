@@ -18,7 +18,8 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 import { imagePreview, MAX_MEDIA_ITEMS, promptContent, textMediaParts, type MediaPart } from "./media";
 import { validateImageOperation, type ImageOperation } from "./image-tools";
 import { isLocalPictureModel, mediaToolModel, pictureAiOperation, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
-import { mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
+import { listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
+import type { CatalogModel } from "./model-selector-options";
 import { downloadPictureAiModel } from "@/hooks/use-picture-ai";
 import { localModelSize } from "@/components/ollama-settings";
 import { SpeechMenu } from "./speech-menu";
@@ -807,25 +808,61 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     }
 
     if (name === "list_models") {
-      const [sdInfo, local3dInfo, pictureInfo] = await Promise.all([
+      const agentsBridge = desktopAgents();
+      const catalogSignal = AbortSignal.timeout(3000);
+      const loadCatalog = async (category: "picture" | "video" | "3d") => {
+        try {
+          const response = await fetch(`/api/models?category=${category}`, { signal: catalogSignal });
+          return response.ok ? ((await response.json()) as { models?: CatalogModel[] }).models ?? [] : [];
+        } catch {
+          return [];
+        }
+      };
+      const [sdInfo, local3dInfo, pictureInfo, customModels, hiddenModels, pictureCatalog, videoCatalog, threeDCatalog, googleCatalog, hasCodex] = await Promise.all([
         desktopSd()?.status().catch(() => null),
         desktopLocal3d()?.status().catch(() => null),
         desktopPictureAi()?.status().catch(() => null),
+        getSetting("custom-models", "custom-models").catch(() => []),
+        getSetting<string[]>("hidden-models").catch(() => []),
+        loadCatalog("picture"),
+        loadCatalog("video"),
+        loadCatalog("3d"),
+        keys.google
+          ? (request("google", { action: "models", signal: catalogSignal }) as Promise<{ models?: { id: string; name: string; category: string }[] }>)
+              .then((res) => res.models ?? [])
+              .catch(() => [])
+          : Promise.resolve([]),
+        agentsBridge?.hasCodexSubscription ? agentsBridge.hasCodexSubscription().catch(() => false) : Promise.resolve(false),
       ]);
+      const selected = {
+        picture: selectedModel(models, "picture") ?? null,
+        video: selectedModel(models, "video") ?? null,
+        three_d: threeDModel || null,
+        llm: llm ?? null,
+        aspectRatio: aspectRatio || null,
+      };
+      const configuredProviders = {
+        openrouter: !!keys.openrouter,
+        fal: !!keys.fal,
+        google: !!keys.google,
+      };
+      const { browserModels, cloudModels } = listCloudAndBrowserModels({
+        selected,
+        configuredProviders,
+        customModels,
+        hiddenModels,
+        curatedCatalogs: { picture: pictureCatalog, video: videoCatalog, "3d": threeDCatalog },
+        googleCatalog,
+        browserSupport: {
+          chatgpt: !!agentsBridge?.browserImage && hasCodex,
+          gemini: !!agentsBridge?.browserGemini,
+        },
+        sdStatus: sdInfo,
+      });
       return {
         text: JSON.stringify({
-          selected: {
-            picture: selectedModel(models, "picture") ?? null,
-            video: selectedModel(models, "video") ?? null,
-            three_d: threeDModel || null,
-            llm: llm ?? null,
-            aspectRatio: aspectRatio || null,
-          },
-          configuredProviders: {
-            openrouter: !!keys.openrouter,
-            fal: !!keys.fal,
-            google: !!keys.google,
-          },
+          selected,
+          configuredProviders,
           sd: sdInfo ? {
             supported: sdInfo.supported,
             engine: sdInfo.engine,
@@ -846,6 +883,8 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
               id: `local-picture/${id}`, operation, name: modelName, installed,
             })),
           } : null,
+          browser: { models: browserModels },
+          cloud: { models: cloudModels },
         }),
       };
     }

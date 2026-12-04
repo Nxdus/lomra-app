@@ -80,7 +80,9 @@ export function pictureCapabilities(model: string, sdStatus?: SdStatus | null): 
       negativePromptLimit: sdNegativePromptLimit,
     };
   }
-  if (model.startsWith("google-ai/")) return googleCapabilities;
+  if (model.startsWith("google-ai/")) {
+    return model.startsWith("google-ai/gemini-") ? hostedCapabilities : googleCapabilities;
+  }
   return hostedCapabilities;
 }
 

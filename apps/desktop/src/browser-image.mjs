@@ -5,8 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const home = 'https://chatgpt.com/';
 const conversation = /^https:\/\/chatgpt\.com(?:\/g\/[\w-]+)?\/c\/[\w-]+$/;
+const composerRoute = /^https:\/\/chatgpt\.com(?:\/images|\/g\/[\w-]+)?$/;
+const authRoute = /^https:\/\/(?:chatgpt\.com\/(?:auth(?:\/|$)|login(?:\/|$)|signup(?:\/|$)|api\/auth(?:\/|$))|auth\.openai\.com(?:\/|$))/;
 const maxBytes = 20 * 1024 * 1024;
 const reference = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
+const promoDismiss = /^(?:Not now|No(?:,)? thanks|Maybe later|Dismiss|Skip(?: for now)?|No,?\s*thank you|Got it)$/i;
 
 // ChatGPT rewrites query strings, hashes and trailing slashes while a chat loads; only the origin and path identify a page.
 export const pageKey = url => {
@@ -15,9 +18,41 @@ export const pageKey = url => {
     return origin + pathname.replace(/\/+$/, '');
   } catch { return String(url); }
 };
+export const safeUrl = url => {
+  try {
+    const { origin, pathname } = new URL(url);
+    return origin + pathname.replace(/\/+$/, '');
+  } catch { return 'invalid-url'; }
+};
 export const sameUrl = (a, b) => pageKey(a) === pageKey(b);
 const isHome = url => sameUrl(url, home);
 const isConversation = url => conversation.test(pageKey(url));
+const isComposerRoute = url => composerRoute.test(pageKey(url));
+
+/** Evaluates whether a ChatGPT URL transition stays within the active image request, requires sign-in, or navigated away. */
+export function resolveChatGPTNavigation(currentUrl, trackedUrl, { allowSignIn = false, allowConversation = true } = {}) {
+  const currentKey = pageKey(currentUrl);
+  if (authRoute.test(currentKey)) {
+    return {
+      action: allowSignIn ? 'sign-in' : 'error',
+      reason: `ChatGPT redirected to sign-in (${safeUrl(currentUrl)}). Sign in to ChatGPT and retry.`,
+    };
+  }
+  if (trackedUrl && isConversation(trackedUrl)) {
+    if (sameUrl(currentUrl, trackedUrl)) return { action: 'ok', url: currentUrl };
+    return {
+      action: 'error',
+      reason: `The ChatGPT page navigated away from this image request (${safeUrl(trackedUrl)} -> ${safeUrl(currentUrl)}).`,
+    };
+  }
+  if (trackedUrl && sameUrl(currentUrl, trackedUrl)) return { action: 'ok', url: currentUrl };
+  if (isComposerRoute(currentUrl)) return { action: 'ok', url: currentUrl };
+  if (allowConversation && isConversation(currentUrl)) return { action: 'ok', url: currentUrl, enteredConversation: true };
+  return {
+    action: 'error',
+    reason: `The ChatGPT page navigated away from this image request (${safeUrl(currentUrl)}).`,
+  };
+}
 
 // The composer's thinking-effort picker, and its levels from highest to lowest preference.
 const effortButton = /^(?:\d+\s*)?(?:Light|Low|Medium|Standard|Extended|High|Heavy|Max(?:imum)?|Extra high)\b/i;
@@ -65,76 +100,105 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
     async function signIn() {
       if (signIns++ || !await page.signIn()) throw new Error('Sign in to ChatGPT in the Lomra sign-in window, then retry.');
     }
-    async function waitFor(name, { url, timeout = 15_000, role, error, interval = 600, allowSignIn = false }) {
+    async function waitFor(name, { url, timeout = 15_000, role, error, interval = 600, allowSignIn = false, dismissPromos = role !== menuRoles }) {
       let deadline = Date.now() + timeout;
+      let trackedUrl = url;
+      let seen = [];
       for (;;) {
         signal.throwIfAborted();
         if (Date.now() >= deadline) {
           if (allowSignIn && !signIns) {
             await signIn();
             deadline = Date.now() + timeout;
+            trackedUrl = home;
             continue;
           }
-          throw new Error(error);
+          throw new Error(error ? `${error} (controls seen: ${seen.join(', ') || 'none'})` : `Timed out waiting for ChatGPT (controls seen: ${seen.join(', ') || 'none'}).`);
         }
         const state = await page.state();
+        seen = state.nodes.filter(node => ['button', 'textbox', 'menuitem'].includes(node.role?.value) && node.name?.value).map(node => node.name.value.slice(0, 40)).slice(-15);
         if (allowSignIn && (control(state, /^(Log in|Sign in)$/i) || control(state, /^(Log in|Sign in)$/i, 'link'))) {
           await signIn();
           deadline = Date.now() + timeout;
+          trackedUrl = home;
           continue;
         }
-        if ((url && !sameUrl(state.url, url)) || (!url && !isHome(state.url) && !isConversation(state.url))) {
-          throw new Error('The ChatGPT page navigated away from this image request.');
+        const nav = resolveChatGPTNavigation(state.url, trackedUrl, { allowSignIn });
+        if (nav.action === 'sign-in') {
+          await signIn();
+          deadline = Date.now() + timeout;
+          trackedUrl = home;
+          continue;
         }
-        if (!url && isConversation(state.url)) url = state.url;
+        if (nav.action === 'error') {
+          throw new Error(nav.reason);
+        }
+        trackedUrl = state.url;
         const node = control(state, name, role);
         if (node) return { node, url: state.url };
+        if (dismissPromos && isComposerRoute(state.url)) {
+          const promo = control(state, promoDismiss);
+          if (promo) {
+            await page.click(promo, state.url);
+            await delay(250, undefined, { signal });
+            continue;
+          }
+        }
         await delay(interval, undefined, { signal });
       }
     }
 
     // Best effort: a missing or renamed picker only means the image is made at ChatGPT's default effort.
-    async function maxThinking() {
+    async function maxThinking(initialUrl) {
+      let currentUrl = initialUrl;
       const find = async (match, timeout) => {
         for (const end = Date.now() + timeout; ; await delay(400, undefined, { signal })) {
           signal.throwIfAborted();
           const state = await page.state();
-          if (!isHome(state.url)) return;
+          const nav = resolveChatGPTNavigation(state.url, currentUrl);
+          if (nav.action !== 'ok') return;
+          currentUrl = state.url;
           const found = match(state);
           if (found || Date.now() >= end) return found;
         }
       };
       let seen = [];
-      const missing = () => `Could not set ChatGPT thinking to the maximum (buttons seen: ${seen.join(', ') || 'none'}).`;
+      const missing = () => ({ warning: `Could not set ChatGPT thinking to the maximum (buttons seen: ${seen.join(', ') || 'none'}).`, url: currentUrl });
       const picker = await find(state => {
         seen = state.nodes.filter(node => node.role?.value === 'button' && node.name?.value).map(node => node.name.value.slice(0, 40)).slice(-15);
         return control(state, effortButton);
       }, 3000);
       if (!picker) return missing();
-      if (effortLevels.slice(0, 2).some(level => level.test(picker.name.value.replace(/^\d+\s*/, '')))) return;
-      await page.click(picker, home);
+      if (effortLevels.slice(0, 2).some(level => level.test(picker.name.value.replace(/^\d+\s*/, '')))) return { url: currentUrl };
+      await page.click(picker, currentUrl);
       const level = await find(state => {
         for (const name of effortLevels) { const node = control(state, name, menuRoles); if (node) return node; }
       }, 3000);
       if (!level) return missing();
-      await page.click(level, home);
+      await page.click(level, currentUrl);
+      return { url: currentUrl };
     }
 
-    const composer = await waitFor(/^Ask ChatGPT$/i, { url: home, role: 'textbox', allowSignIn: true });
-    await page.clear?.(home);
-    if (paths.length) await page.upload(home, paths);
+    const composer = await waitFor(/^Ask ChatGPT$/i, { url: home, role: 'textbox', allowSignIn: true, error: 'Could not find the ChatGPT prompt box.' });
+    let activeUrl = composer.url;
+    await page.clear?.(activeUrl);
+    if (paths.length) await page.upload(activeUrl, paths);
     const input = `${paths.length ? 'Create an image using the attached references in order. ' : 'Create one image. '}\n${prompt.trim()}${aspectRatio ? `\nAspect ratio: ${aspectRatio}.` : ''}`;
-    const add = await waitFor(/^Add files and more$/i, { url: home, error: 'Could not open the ChatGPT tools menu.' });
-    await page.click(add.node, home);
-    const create = await waitFor(/^Create image\b/i, { url: home, error: 'Create image is unavailable in this ChatGPT session.' });
-    await page.click(create.node, home);
-    const thinking = await maxThinking();
+    const add = await waitFor(/^Add files and more$/i, { url: activeUrl, error: 'Could not open the ChatGPT tools menu.' });
+    activeUrl = add.url;
+    await page.click(add.node, activeUrl);
+    const create = await waitFor(/^Create image\b/i, { url: activeUrl, error: 'Create image is unavailable in this ChatGPT session.' });
+    activeUrl = create.url;
+    await page.click(create.node, activeUrl);
+    const { warning: thinking, url: thinkingUrl } = await maxThinking(activeUrl);
+    activeUrl = thinkingUrl;
     // Fill after the tool is chosen: the chip is inserted at the caret and would otherwise split the prompt.
-    await page.fill(composer.node, home, input);
-    const send = await waitFor(/^Send(?: prompt)?$/i, { url: home, error: 'ChatGPT is not ready to send the image prompt.', timeout: 45_000 });
-    await page.click(send.node, home);
+    await page.fill(composer.node, activeUrl, input);
+    const send = await waitFor(/^Send(?: prompt)?$/i, { url: activeUrl, error: 'ChatGPT is not ready to send the image prompt.', timeout: 45_000 });
+    activeUrl = send.url;
+    await page.click(send.node, activeUrl);
 
-    const preview = await waitFor(/^Generated image \d+$/i, { timeout: 8 * 60_000, interval: 2500, error: 'ChatGPT did not return an image in time. Check your ChatGPT history for the result or a usage limit.' });
+    const preview = await waitFor(/^Generated image \d+$/i, { url: isConversation(activeUrl) ? activeUrl : undefined, timeout: 8 * 60_000, interval: 2500, dismissPromos: false, error: 'ChatGPT did not return an image in time. Check your ChatGPT history for the result or a usage limit.' });
     const url = preview.url;
     if (!isConversation(url)) throw new Error('Could not identify the ChatGPT image conversation.');
     await page.click(preview.node, url);

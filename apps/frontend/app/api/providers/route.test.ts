@@ -201,12 +201,47 @@ test("Google requests use the Gemini endpoints, strip the model prefix and send 
     calls.length = 0;
     globalThis.fetch = (async (url, options) => {
       calls.push({ url: String(url), options });
-      return Response.json({ data: [{ b64_json: "AAAA" }] });
+      return Response.json({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "CCCC" } }] } }],
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 34 },
+      });
     }) as typeof fetch;
-    assert.equal((await POST(request({ provider: "google", action: "image", model: "google-ai/gemini-2.5-flash-image", input: "a cat" }))).status, 200);
-    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/images/generations");
-    assert.equal((calls[0].options?.headers as Record<string, string>).Authorization, "Bearer g-key");
-    assert.deepEqual(JSON.parse(String(calls[0].options?.body)), { model: "gemini-2.5-flash-image", prompt: "a cat", n: 1, response_format: "b64_json" });
+    const nanoRes = await POST(request({
+      provider: "google",
+      action: "image",
+      model: "google-ai/gemini-2.5-flash-image",
+      input: "a cat",
+      images: ["data:image/png;base64,AAAA", "data:image/jpeg;base64,BBBB"],
+      aspectRatio: "16:9",
+    }));
+    assert.equal(nanoRes.status, 200);
+    assert.deepEqual(await nanoRes.json(), {
+      data: [{ b64_json: "CCCC", media_type: "image/png" }],
+      usage: { prompt_tokens: 12, completion_tokens: 34 },
+    });
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    assert.equal((calls[0].options?.headers as Record<string, string>)["x-goog-api-key"], "g-key");
+    assert.deepEqual(JSON.parse(String(calls[0].options?.body)), {
+      contents: [{
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: "image/png", data: "AAAA" } },
+          { inlineData: { mimeType: "image/jpeg", data: "BBBB" } },
+          { text: "a cat" },
+        ],
+      }],
+      generationConfig: {
+        responseModalities: ["TEXT", "IMAGE"],
+        imageConfig: { aspectRatio: "16:9" },
+      },
+    });
+    assert.equal((await POST(request({
+      provider: "google",
+      action: "image",
+      model: "google-ai/imagen-3.0-generate-002",
+      input: "a cat",
+      images: ["data:image/png;base64,AAAA"],
+    }))).status, 400);
   } finally {
     globalThis.fetch = originalFetch;
   }

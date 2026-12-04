@@ -109,7 +109,7 @@ Shortcuts:
   lomra selection                          Show selected items and active models (canvas_selection)
   lomra import <path>                      Import local image/video/GLB onto active canvas (import_file)
   lomra characters                         List saved Characters (list_characters)
-  lomra models                             Show active and local models (list_models)
+  lomra models                             Show active, local, cloud, and browser models (list_models)
   lomra generate <prompt> [--aspect-ratio 1:1] [--model <id>]
                                            Generate an image on the active canvas (generate_image)
 `;
