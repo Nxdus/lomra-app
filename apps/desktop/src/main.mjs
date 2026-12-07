@@ -523,7 +523,7 @@ app.whenReady().then(async () => {
 app.on('second-instance', () => {
   if (mainWindow?.isDestroyed()) return;
   if (mainWindow?.isMinimized()) mainWindow.restore();
-  mainWindow?.focus();
+  mainWindow?.show();
 });
 
 app.on('window-all-closed', () => app.quit());
