@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validStoryboard, type Storyboard } from "./storyboard-data";
-import { defaultTimeline, resolveStoryboardTimeline, storyboardTimelineRenderInput } from "./storyboard-timeline-data";
+import { defaultTimeline, resolveStoryboardTimeline, storyboardTimelineRenderInput, storyboardTransitionPlan } from "./storyboard-timeline-data";
 
 const shot = { description: "A room", image: null, references: [], seconds: 4 };
 const board: Storyboard = {
@@ -11,6 +11,23 @@ const board: Storyboard = {
     { ...shot, selectedTakeId: "new", takes: [{ fileId: "new", source: { frame: null, prompt: "" } }] },
   ],
 };
+
+test("shot 2 to 3 uses the selected takes at their saved cut points", () => {
+  const opening = { ...board.shots![1], generatedId: "opening", continuity: { fileId: "legacy", end: 2.5 } };
+  const story = { ...board, shots: [shot, board.shots![0], opening], timeline: {
+    ...defaultTimeline, trims: [
+      { fileId: "legacy", start: 0.25, end: 2.5, mute: false },
+      { fileId: "new", start: 0.5, end: 2, mute: true },
+    ],
+  } };
+  assert.ok(validStoryboard(story, 0));
+  assert.equal(validStoryboard({ ...story, shots: [{ ...opening, continuity: { fileId: "../legacy", end: 2.5 } }] }, 0), false);
+  assert.equal(storyboardTransitionPlan(story, 1), undefined);
+  assert.deepEqual(storyboardTransitionPlan(story, 2)?.clips, [
+    { fileId: "legacy", start: 1.5, seconds: 1, mute: false },
+    { fileId: "new", start: 0.5, seconds: 1, mute: true },
+  ]);
+});
 
 test("legacy storyboards still validate and timeline edits use workspace IDs", () => {
   assert.equal(validStoryboard(board, 0), true);

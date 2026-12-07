@@ -12,6 +12,7 @@ export type Shot = {
   image: number | null;
   references: number[];
   generatedId?: string;
+  continuity?: { fileId: string; end: number };
   // Workspace file for the selected clip, also used by older storyboards.
   videoId?: string;
   takes?: ShotTake[];
@@ -145,6 +146,9 @@ export function validStoryboard(value: unknown, imageCount: number): value is St
         (shot.image === null || inRange(shot.image, imageCount)) && indices(shot.references, imageCount) &&
         (shot.characters === undefined || indices(shot.characters, characters?.length ?? 0)) &&
         (shot.generatedId === undefined || fileId(shot.generatedId)) &&
+        (shot.continuity === undefined || (fileId(shot.generatedId) && record(shot.continuity) &&
+          fileId(shot.continuity.fileId) && typeof shot.continuity.end === "number" &&
+          Number.isFinite(shot.continuity.end) && shot.continuity.end >= 1)) &&
         (shot.videoId === undefined || fileId(shot.videoId)) &&
         validTakes(shot) &&
         (shot.position === undefined || (record(shot.position) && [shot.position.x, shot.position.y].every((axis) => typeof axis === "number" && Number.isFinite(axis) && Math.abs(axis) <= 1e9)))))));

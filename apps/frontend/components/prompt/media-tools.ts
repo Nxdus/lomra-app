@@ -72,6 +72,32 @@ async function seek(video: HTMLVideoElement, seconds: number, signal: AbortSigna
   await ready;
 }
 
+export async function captureVideoCutFrame(source: Blob, end: number, signal: AbortSignal) {
+  const video = document.createElement("video");
+  video.preload = "auto";
+  const url = URL.createObjectURL(source);
+  try {
+    const ready = waitEvent(video, "loadeddata", signal);
+    video.src = url;
+    await ready;
+    if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error("Could not read the previous clip duration.");
+    await seek(video, Math.max(0, Math.min(end, video.duration) - 0.001), signal);
+    signal.throwIfAborted();
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !canvas.width || !canvas.height) throw new Error("Frame extraction is unavailable.");
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function localMediaTool(tool: MediaTool, sources: ToolSource[], signal: AbortSignal, report: (summary: string) => void = () => {}): Promise<GeneratedFile[]> {
   validateMediaTool(tool);
   signal.throwIfAborted();

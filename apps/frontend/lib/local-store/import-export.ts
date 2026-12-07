@@ -108,6 +108,9 @@ function remapChat(chat: unknown, newChatId: string, newCanvasId: string, fileId
       if (shot.selectedTakeId && fileIdMap.has(shot.selectedTakeId)) {
         shot.selectedTakeId = fileIdMap.get(shot.selectedTakeId);
       }
+      if (shot.continuity && fileIdMap.has(shot.continuity.fileId)) {
+        shot.continuity.fileId = fileIdMap.get(shot.continuity.fileId)!;
+      }
       for (const take of shot.takes ?? []) {
         if (take.fileId && fileIdMap.has(take.fileId)) {
           take.fileId = fileIdMap.get(take.fileId)!;

@@ -110,6 +110,14 @@ test('project export and import round-trip preserves canvas items, layout, chats
             { fileId: 'take-file', source: { frame: null, prompt: 'Kael looking at valley' } },
           ],
         },
+        {
+          description: 'Closer angle of the valley',
+          seconds: 4,
+          image: null,
+          references: [],
+          generatedId: 'shot-gen',
+          continuity: { fileId: 'take-file', end: 4 },
+        },
       ],
       timeline: {
         aspectRatio: '16:9',
@@ -207,6 +215,7 @@ test('project export and import round-trip preserves canvas items, layout, chats
   expect(shot.takes![0].fileId).not.toBe('take-file');
   expect(shot.selectedTakeId).toBe(shot.takes![0].fileId);
   expect(board.timeline!.trims[0].fileId).toBe(shot.takes![0].fileId);
+  expect(board.shots![1].continuity).toEqual({ fileId: shot.videoId!, end: 4 });
   expect([...await s2.readFile(shot.takes![0].fileId)]).toEqual([60]);
 
   expect(board.timeline!.audio[0].fileId).not.toBe('narration-audio');

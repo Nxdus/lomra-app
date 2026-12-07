@@ -17,7 +17,7 @@ import { EffortPicker } from "./effort-picker";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { imagePreview, MAX_MEDIA_ITEMS, promptContent, textMediaParts, type MediaPart } from "./media";
 import { validateImageOperation, type ImageOperation } from "./image-tools";
-import { isLocalPictureModel, mediaToolModel, pictureAiOperation, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
+import { captureVideoCutFrame, isLocalPictureModel, mediaToolModel, pictureAiOperation, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
 import { catalogLoader, listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
 import type { CatalogModel } from "./model-selector-options";
 import { downloadPictureAiModel } from "@/hooks/use-picture-ai";
@@ -62,7 +62,7 @@ import { StoryboardTakes } from "./storyboard-take-controls";
 import { generateShotTake, normalizeShotTakes, selectedShotTake, selectShotTake } from "./storyboard-takes";
 import { StoryboardTimeline } from "./storyboard-timeline";
 import { StoryboardReview } from "./storyboard-review";
-import { resolveStoryboardTimeline, storyboardTimelineRenderInput, type StoryboardTimelinePlan } from "./storyboard-timeline-data";
+import { defaultTimeline, resolveStoryboardTimeline, storyboardTimelineRenderInput, storyboardTransitionPlan, timelineShotClip, type StoryboardTimelinePlan } from "./storyboard-timeline-data";
 import { preflightStoryboardVideo } from "./storyboard-preflight";
 import { characterMarker, promptText, PromptBadgeText, setStoryboardCaret, storyboardMarker, StoryboardInput } from "./storyboard-input";
 import { storageFile } from "@/lib/storage";
@@ -138,7 +138,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
   const [timelineDownload, setTimelineDownload] = useState<{ plan: StoryboardTimelinePlan; action: "preview" | "export"; bytes: number } | null>(null);
   const [startingTimeline, setStartingTimeline] = useState(false);
   const [renderingTimeline, setRenderingTimeline] = useState(false);
-  const [timelinePreview, setTimelinePreview] = useState<{ video: string; captions?: string; blob: Blob } | null>(null);
+  const [timelinePreview, setTimelinePreview] = useState<{ video: string; captions?: string; blob: Blob; transition?: string } | null>(null);
   const renderedTimeline = useRef<{ key: string; blob: Blob } | null>(null);
   useEffect(() => () => {
     if (timelinePreview) URL.revokeObjectURL(timelinePreview.video);
@@ -194,6 +194,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
   const [startingVideo, setStartingVideo] = useState(false);
   const [startingVideoDownload, setStartingVideoDownload] = useState(false);
   const [takePlan, setTakePlan] = useState<{ shotId: string; model: string } | null>(null);
+  const [continuityPlan, setContinuityPlan] = useState<{ story: Storyboard; index: number; model: string; notes: string } | null>(null);
   const [modelSetupOpen, setModelSetupOpen] = useState(false);
   const [modelSetupTarget, setModelSetupTarget] = useState<{ provider?: KeyedProvider; modelName?: string } | null>(null);
   const [pictureChoice, setPictureChoice] = useState<{ models: PictureAiModel[]; canUseFal: boolean; resolve: (choice: "download" | "fal" | "cancel") => void } | null>(null);
@@ -1308,6 +1309,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
       ...current, shots: current.shots.map((shot, position) => {
         if (position !== index) return shot;
         const next = { ...normalizeShotTakes(shot), ...change };
+        if (next.generatedId !== shot.generatedId) delete next.continuity;
         if (!next.position) delete next.position;
         if (!next.videoId) delete next.videoId;
         if ("videoId" in change && !change.videoId) delete next.selectedTakeId;
@@ -1361,10 +1363,10 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     return id;
   }
 
-  async function renderStoryboardImage(name: string, prompt: string, images: string[], signal: AbortSignal) {
+  async function renderStoryboardImage(name: string, prompt: string, images: string[], signal: AbortSignal, aspectRatio?: string) {
     const model = selectedModel(models, "picture");
     if (!model) throw new Error("Select an image model in the prompt toolbar first.");
-    const task: Generation = { id: crypto.randomUUID(), category: "picture", model, status: "Queued", prompt };
+    const task: Generation = { id: crypto.randomUUID(), category: "picture", model, status: "Queued", prompt, aspectRatio };
     const files = await generate(task, request, signal, ({ status }) => { if (status && !signal.aborted) setStatus(status); }, undefined, images);
     try {
       signal.throwIfAborted();
@@ -1385,17 +1387,19 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
   }
 
   /** Draws the picture of one shot from its description, its characters and the references. Returns the saved file id. */
-  async function renderShot(index: number, story: Storyboard, signal: AbortSignal) {
+  async function renderShot(index: number, story: Storyboard, signal: AbortSignal, continuity?: { frame: string; notes: string }) {
     const shot = story.shots![index];
     const model = selectedModel(models, "picture");
     if (!model) throw new Error("Select an image model in the prompt toolbar first.");
-    const useImages = pictureCapabilities(model, sd.status).referencePictures;
-    const references: string[] = [];
+    const capabilities = pictureCapabilities(model, sd.status);
+    const useImages = capabilities.referencePictures;
+    const limit = Math.min(MAX_MEDIA_ITEMS, capabilities.maxInputImages);
+    const references = continuity ? [continuity.frame] : [];
     const details: string[] = [];
     for (const position of shot.characters ?? []) {
       const character = story.characters![position];
-      let url = useImages && character.image !== null ? storyImages[character.image].url : undefined;
-      if (useImages && !url && character.approved && character.generatedId) {
+      let url = useImages && references.length < limit && character.image !== null ? storyImages[character.image].url : undefined;
+      if (useImages && references.length < limit && !url && character.approved && character.generatedId) {
         const blob = await storageFile(character.generatedId);
         if (!blob) throw new Error(`Could not load the reference for ${character.name}.`);
         url = await imagePreview(new File([blob], character.name), signal);
@@ -1405,17 +1409,50 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     }
     if (useImages) for (const index of shot.references) {
       const url = storyImages[index].url;
-      if (references.length < MAX_MEDIA_ITEMS && !references.includes(url)) references.push(url);
+      if (references.length < limit && !references.includes(url)) references.push(url);
     }
     const unused = !useImages && (shot.references.length > 0 || (shot.characters ?? []).some((position) => {
       const { image, approved, generatedId } = story.characters![position];
       return image !== null || (approved && generatedId);
     }));
     // One notice for a whole storyboard: the same ID replaces the previous one.
-    if (unused) toast.add({ id: "storyboard-text-only", title: "Reference pictures are not used", description: "The selected image model draws shots from their descriptions and character notes only. Choose another image model to use the references.", type: "info" });
-    const prompt = shotImagePrompt(shot.description, story.story, details);
-    const generatedId = await renderStoryboardImage(`Storyboard shot ${index + 1}`, prompt, references, signal);
+    if (unused && !continuity) toast.add({ id: "storyboard-text-only", title: "Reference pictures are not used", description: "The selected image model draws shots from their descriptions and character notes only. Choose another image model to use the references.", type: "info" });
+    const description = continuity
+      ? `${shot.description}\nCamera: ${shot.camera ?? ""}\nReference image 1 is the previous shot's last frame at the cut. Draw the opening frame from the new camera angle. Carry over the characters' poses, hand placement, props and direction of motion at that instant.\n${continuity.notes}`
+      : shot.description;
+    const prompt = shotImagePrompt(description, story.story, details);
+    const generatedId = await renderStoryboardImage(`Storyboard shot ${index + 1}`, prompt, references, signal,
+      continuity ? (story.timeline ?? defaultTimeline).aspectRatio : undefined);
     return generatedId;
+  }
+
+  async function continueShot({ story, index, model, notes }: NonNullable<typeof continuityPlan>) {
+    const shot = story.shots?.[index];
+    const previous = story.shots?.[index - 1];
+    if (!shot?.id || !previous || active.current) return;
+    await runStoryboard(`Preparing opening frame for shot ${index + 1}…`, async (signal) => {
+      if (selectedModel(models, "picture") !== model || !pictureCapabilities(model, sd.status).imageToImage) {
+        throw new Error("Choose an image model that accepts an input picture.");
+      }
+      const { fileId, end } = timelineShotClip(previous, story.timeline ?? defaultTimeline);
+      const clip = fileId ? await storageFile(fileId) : undefined;
+      if (!fileId || !clip?.size) throw new Error("The previous shot's selected clip is missing.");
+      const frame = await captureVideoCutFrame(clip, end, signal);
+      const generatedId = await renderShot(index, story, signal, { frame, notes: notes.trim() });
+      signal.throwIfAborted();
+      await persistStoryboardChange((current) => {
+        const targetIndex = current.shots?.findIndex(({ id }) => id === shot.id) ?? -1;
+        const prior = current.shots?.[targetIndex - 1];
+        const target = current.shots?.[targetIndex];
+        const cut = prior && timelineShotClip(prior, current.timeline ?? defaultTimeline);
+        if (!target || JSON.stringify(target) !== JSON.stringify(shot) || cut?.fileId !== fileId || cut.end !== end) {
+          throw new Error("The shot or previous cut changed. Reopen shot settings and try again.");
+        }
+        return { ...current, shots: current.shots?.map((item) => item.id === shot.id
+          ? { ...normalizeShotTakes(item), image: null, generatedId, continuity: { fileId, end } } : item) };
+      });
+      toast.add({ title: `Shot ${index + 1} opening frame updated`, description: "Generate a new take to use it.", type: "success" });
+    });
   }
 
   async function generateShot(index: number, story: Storyboard) {
@@ -1588,7 +1625,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         const blob = await renderStoryboardPlan(bridge, plan, signal);
         signal.throwIfAborted();
         if (action === "export") downloadStoryboardVideo(blob);
-        else setTimelinePreview({ blob, video: URL.createObjectURL(blob), captions: timelineCaptionsUrl(plan.captions) });
+        else setTimelinePreview({ blob, video: URL.createObjectURL(blob), captions: timelineCaptionsUrl(plan.captions), transition: plan.transition });
       }, returnToTimeline);
     } finally {
       setRenderingTimeline(false);
@@ -2059,15 +2096,31 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
       <Dialog open={!!timelinePreview} onOpenChange={(open) => { if (!open) returnToTimeline(); }}>
         {timelinePreview && <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Timeline preview</DialogTitle>
-            <DialogDescription>Play the rendered edit before exporting.</DialogDescription>
+            <DialogTitle>{timelinePreview.transition ? "Transition preview" : "Timeline preview"}</DialogTitle>
+            <DialogDescription>{timelinePreview.transition ?? "Play the rendered edit before exporting."}</DialogDescription>
           </DialogHeader>
           <video src={timelinePreview.video} controls playsInline className="max-h-[60vh] w-full rounded-md bg-black">
             {timelinePreview.captions && <track kind="subtitles" label="Storyboard subtitles" src={timelinePreview.captions} default />}
           </video>
           <DialogFooter>
-            <Button variant="outline" onClick={returnToTimeline}>Back to timeline</Button>
-            <Button onClick={() => downloadStoryboardVideo(timelinePreview.blob)}>Download MP4</Button>
+            <Button variant="outline" onClick={returnToTimeline}>{timelinePreview.transition ? "Close" : "Back to timeline"}</Button>
+            {!timelinePreview.transition && <Button onClick={() => downloadStoryboardVideo(timelinePreview.blob)}>Download MP4</Button>}
+          </DialogFooter>
+        </DialogContent>}
+      </Dialog>
+      <Dialog open={!!continuityPlan} onOpenChange={(open) => { if (!open) setContinuityPlan(null); }}>
+        {continuityPlan && <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Continue from previous shot</DialogTitle>
+            <DialogDescription>
+              Use the cut frame of shot {continuityPlan.index} to generate a new opening frame for shot {continuityPlan.index + 1} with {continuityPlan.model}. This uses the image model’s credits or limits. Existing takes are kept.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea aria-label="Continuity notes" placeholder="Optional: pose, prop placement, or camera angle" rows={3} maxLength={400}
+            value={continuityPlan.notes} onChange={(event) => setContinuityPlan({ ...continuityPlan, notes: event.target.value })} />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setContinuityPlan(null)}>Cancel</Button>
+            <Button disabled={!!status} onClick={() => { setContinuityPlan(null); void continueShot(continuityPlan); }}>Generate opening frame</Button>
           </DialogFooter>
         </DialogContent>}
       </Dialog>
@@ -2221,13 +2274,45 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
             onEdit={editCharacter} onRemove={async () => { await removeCharacter(index, storyboard.characters ?? []); close(); }}
             onGenerate={() => void generateCharacter(index, storyboard.characters![index], storyboard.story)}
             onStop={stopGeneration} />}
-          renderTakeControls={(shot, close) => shot.id && <StoryboardTakes shot={shot} model={videoStartImage(videoModel) ? videoModel : ""} aspectRatio={storyboard.timeline?.aspectRatio} disabled={!!status} price={videoPrice}
-            onSelect={(id) => updateShotById(shot.id!, (current) => selectShotTake(current, id))}
-            onGenerate={(action) => {
-              close();
-              if (action === "resume") runShotTake(shot.id!, videoModel, true);
-              else setTakePlan({ shotId: shot.id!, model: videoModel });
-            }} />}
+          renderTakeControls={(shot, close) => {
+            if (!shot.id) return null;
+            const index = storyboard.shots?.indexOf(shot) ?? -1;
+            const previous = storyboard.shots?.[index - 1];
+            const cut = previous && timelineShotClip(previous, storyboard.timeline ?? defaultTimeline);
+            const pictureModel = selectedModel(models, "picture");
+            const canContinue = !!pictureModel && pictureCapabilities(pictureModel, sd.status).imageToImage;
+            const transition = storyboardTransitionPlan(storyboard, index);
+            const continuityChanged = shot.continuity && (cut?.fileId !== shot.continuity.fileId || cut?.end !== shot.continuity.end);
+            return <div className="flex flex-col gap-3">
+              {(previous || shot.continuity) && <div className="flex flex-col gap-2 border-b pb-3">
+                <div className="flex flex-wrap gap-2">
+                  {previous && <Button variant="outline" size="sm" disabled={!!status || !cut?.fileId || !canContinue || !shot.description.trim() || !!shot.pendingTake}
+                    onClick={() => {
+                      if (!pictureModel) return;
+                      close();
+                      setContinuityPlan({ story: storyboard, index, model: pictureModel, notes: "" });
+                    }}>Continue from previous shot</Button>}
+                  {transition && <Button variant="outline" size="sm" disabled={!!status}
+                    onClick={() => {
+                      close();
+                      void renderFromTimeline(transition, "preview").catch((error: Error) => notifyError(error.message));
+                    }}>Preview transition</Button>}
+                </div>
+                {continuityChanged && <p className="text-sm text-muted-foreground">Review the transition. The previous clip or cut changed.</p>}
+                {previous && !cut?.fileId && <p className="text-sm text-muted-foreground">Select a take for shot {index} to continue from it.</p>}
+                {cut?.fileId && !canContinue && <p className="text-sm text-muted-foreground">Select an image model that accepts an input picture.</p>}
+                {cut?.fileId && canContinue && !shot.description.trim() && <p className="text-sm text-muted-foreground">Add a shot description first.</p>}
+                {cut?.fileId && shot.pendingTake && <p className="text-sm text-muted-foreground">Check the saved job before updating the opening frame.</p>}
+              </div>}
+              <StoryboardTakes shot={shot} model={videoStartImage(videoModel) ? videoModel : ""} aspectRatio={storyboard.timeline?.aspectRatio} disabled={!!status} price={videoPrice}
+                onSelect={(id) => updateShotById(shot.id!, (current) => selectShotTake(current, id))}
+                onGenerate={(action) => {
+                  close();
+                  if (action === "resume") runShotTake(shot.id!, videoModel, true);
+                  else setTakePlan({ shotId: shot.id!, model: videoModel });
+                }} />
+            </div>;
+          }}
           toolbarActions={<>
             <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Apply reference set" onClick={() => setBoardDialog("references")} />}><ImagesIcon /></TooltipTrigger><TooltipContent>Apply reference set</TooltipContent></Tooltip>
             <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Preview storyboard" onClick={() => setBoardDialog("preview")} />}><PlayIcon /></TooltipTrigger><TooltipContent>Preview storyboard</TooltipContent></Tooltip>
