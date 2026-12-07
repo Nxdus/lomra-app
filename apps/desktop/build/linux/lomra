@@ -1,0 +1,3 @@
+#!/bin/sh
+# The `lomra` command of the Ubuntu package: the app's own Electron runs the CLI as plain Node.
+ELECTRON_RUN_AS_NODE=1 exec /opt/Lomra/lomra-desktop /opt/Lomra/resources/app.asar/src/cli.mjs "$@"

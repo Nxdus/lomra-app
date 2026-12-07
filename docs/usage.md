@@ -32,6 +32,37 @@ While the Lomra desktop app is running, external scripts and bots can control ca
 - **Security & discovery:** On startup, the desktop bridge binds strictly to `127.0.0.1` on an ephemeral port and writes a per-launch bearer token and connection metadata to a user-scoped `bridge.json` inside Electron `userData` (removed on exit; override path with `LOMRA_BRIDGE_FILE`). The token is never logged or passed to child agent processes.
 - **Renderer accessibility:** On Windows and macOS, Chromium renderer accessibility (`--force-renderer-accessibility` and `app.setAccessibilitySupportEnabled(true)`) is enabled so Windows UI Automation also exposes interactive controls inside the window.
 
+#### Ubuntu server (no screen)
+
+The `.deb` from [Releases](https://github.com/Nxdus/lomra-app/releases) (x64) installs the app and the `lomra` command. Use a normal user, not root.
+
+```sh
+sudo apt install ./Lomra-<version>-linux-amd64.deb
+lomra start                      # runs the app on a virtual display (Xvfb)
+lomra key set openrouter < key.txt   # openrouter, fal or google; read from stdin
+lomra stop && lomra start        # load the new key
+lomra models
+lomra generate "A red paper boat"
+```
+
+The log is `~/.local/state/lomra/lomra.log`.
+
+**Using the window.** For anything you click (model downloads, ChatGPT or Gemini sign-in, agent terminals, settings), run this on the server and leave it open:
+
+```sh
+lomra gui                        # prints a URL and a one-time password; Ctrl+C closes it
+```
+
+On your own computer run `ssh -L 6080:localhost:6080 <user>@<server>`, then open the printed URL in a browser. The window is served on `127.0.0.1` only. Copy files to the server (`scp`) and add them with `lomra import`.
+
+Differences from the Windows app:
+
+- Voice input needs a microphone, which the browser view does not carry.
+- Install Ollama and agent CLIs on the server yourself; they are found on the `PATH` of the shell that ran `lomra start`.
+- Local 3D needs an NVIDIA GPU with 6 GB+ and its driver.
+- The window and the 3D viewer are drawn on the CPU.
+- Update by installing the newer `.deb`.
+
 Run the CLI from source with `bun` or `node`:
 
 ```sh

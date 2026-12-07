@@ -145,5 +145,5 @@ export async function discoverBridge({
   }
 
   const suffix = stale.length ? ` (cleaned/ignored stale file(s): ${stale.join(', ')})` : '';
-  throw new Error(`No running Lomra instance found${suffix}. Start Lomra first.`);
+  throw new Error(`No running Lomra instance found${suffix}. Start Lomra first (Linux: "lomra start").`);
 }

@@ -2,15 +2,20 @@
  * Joining the clips of a storyboard into one video runs ffmpeg. The build below is pinned: the download is checked
  * against its SHA-256 before it is used, and it is fetched only after the user agrees.
  * LGPL builds carry no x264, so the software H.264 encoder is `libopenh264`.
- * BtbN keeps only recent autobuild tags; when this one is pruned, pin a newer tag and update `asset`, `sha256` and `bytes`.
+ * BtbN keeps daily autobuild tags only briefly and the last one of each month longer: pin a month-end tag, and update
+ * `asset`, `sha256` and `bytes` of every platform with it.
  */
-export const ffmpegRelease = 'autobuild-2026-11-19-12-39';
+export const ffmpegRelease = 'autobuild-2026-11-30-12-45';
 
 /** The ffmpeg build per `<platform>-<arch>`. Platforms without an entry cannot join clips yet. */
 export const ffmpegBuilds = {
   'win32-x64': {
-    asset: 'ffmpeg-n8.1.3-36-ge22a4510c9-win64-lgpl-8.1.zip',
-    sha256: '7de8169d58f330c39fa1a6ab96bfd1a2918ad5d851360fd7d5f99f8b97e2c5aa', bytes: 170931586,
+    asset: 'ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1.zip',
+    sha256: 'a38f0e8a61686838186ac51e7b81afe3e23a5950b5e9346b38114689da8e02bc', bytes: 171076505,
+  },
+  'linux-x64': {
+    asset: 'ffmpeg-n8.1.3-1018-g945159fc5b-linux64-lgpl-8.1.tar.xz',
+    sha256: '254dbd9798cfd2248168239121a3385f06c6d41919051ebe11a5317c2ac2af5e', bytes: 56481012,
   },
 };
 

@@ -124,9 +124,9 @@ export async function downloadFile(fetchImpl, url, file, { sha256, signal, onByt
   renameSync(part, file);
 }
 
-/** Unpacks a zip with the system's tar (Windows, macOS) or unzip (Linux). */
+/** Unpacks a zip with the system's tar (Windows, macOS) or unzip (Linux); `.tar.gz` / `.tar.xz` always with tar. */
 export function extractZip(zip, dest, { platform, env, spawnProcess }, what = 'a download') {
-  const [command, args] = platform === 'linux' ? ['unzip', ['-q', '-o', zip, '-d', dest]]
+  const [command, args] = platform === 'linux' && !/\.tar\.(gz|xz)$/.test(zip) ? ['unzip', ['-q', '-o', zip, '-d', dest]]
     : [platform === 'win32' ? join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xf', zip, '-C', dest]];
   return new Promise((resolve, reject) => {
     const proc = spawnProcess(command, args, { windowsHide: true, stdio: 'ignore' });

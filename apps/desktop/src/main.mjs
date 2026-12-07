@@ -191,6 +191,15 @@ let toolPort;
 let bridgeToken;
 let bridgeDiscovery;
 const toolBridge = createToolBridge({
+  async saveKey(provider, key) {
+    if (!appOrigin) throw new Error('Lomra is still starting');
+    const response = await fetch(`${appOrigin}/api/storage/keys/${provider}`, {
+      method: key ? 'PUT' : 'DELETE',
+      headers: { origin: appOrigin, ...(key ? { 'content-type': 'application/json' } : {}) },
+      ...(key ? { body: JSON.stringify({ value: key }) } : {}),
+    });
+    if (!response.ok) throw new Error(`Saving the key failed (HTTP ${response.status})`);
+  },
   health: () => ({ pid: process.pid, version: app.getVersion(), workspace: workspaceDir(), ready: !!mainWindow && !mainWindow.isDestroyed() }),
   dispatch(callId, name, args, meta) {
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The Lomra window is not open');
