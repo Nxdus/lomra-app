@@ -12,6 +12,7 @@ const menuRoles = ['menuitem', 'menuitemradio', 'menuitemcheckbox', 'option', 'b
 const modelPicker = /^(?:Open )?(?:model|mode) picker\b/i;
 const autoModel = /^(?:Gemini )?Auto\b/i;
 const autoSelected = /\bcurrently(?: selected:?| using)?\s+(?:Gemini )?Auto\b/i;
+const promoDismiss = /^(?:Not now|No(?:,)? thanks|Maybe later|Dismiss|Skip(?: for now)?|No,?\s*thank you|Got it)$/i;
 
 // Gemini's "limit reached / try again later" replies, in English and Thai.
 const declined = /unusually high|reached (?:its|the|your) [\w ]*limits?|(?:can(?:'|’)?t|cannot|unable to|failed to) (?:create|generate) (?:videos?|images?)|video generation (?:failed|is unavailable)|try again later|ลองอีกครั้งในภายหลัง|ขีดจำกัด|ไม่สามารถสร้าง(?:วิดีโอ|วิดิโอ|รูปภาพ|ภาพ)/i;
@@ -61,8 +62,9 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
     }
     // Waits for a control by accessible name; `url` pins the page once the request has created its conversation.
     let seen = [];
-    async function waitFor(name, { url, timeout = 15_000, role = 'button', error, interval = 600, allowSignIn = false, find = state => control(state, name, role) }) {
+    async function waitFor(name, { url, timeout = 15_000, role = 'button', error, interval = 600, allowSignIn = false, dismissPromos = role !== menuRoles, find = state => control(state, name, role) }) {
       let deadline = Date.now() + timeout;
+      let dismissals = 0;
       for (;;) {
         signal.throwIfAborted();
         if (Date.now() >= deadline) {
@@ -86,7 +88,28 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
         if (!url && !isComposerPage(state.url) && isConversation(state.url)) url = state.url;
         const node = await find(state);
         if (node) return { node, url: state.url };
+        if (dismissPromos && dismissals < 3 && isComposerPage(state.url)) {
+          const promo = control(state, promoDismiss);
+          if (promo) {
+            dismissals++;
+            await page.click(promo, url ?? state.url).catch(() => signal.throwIfAborted());
+            await delay(250, undefined, { signal });
+            continue;
+          }
+        }
         await delay(interval, undefined, { signal });
+      }
+    }
+    async function dismissVisiblePromos(targetUrl, maxClicks = 3) {
+      for (let attempt = 0; attempt < maxClicks; attempt++) {
+        signal.throwIfAborted();
+        const state = await page.state();
+        if (!sameUrl(state.url, targetUrl) || !isComposerPage(state.url)) break;
+        const promo = control(state, promoDismiss);
+        if (!promo) break;
+        // Best effort: the promo may vanish first. A page that navigated away still fails at the next wait.
+        await page.click(promo, targetUrl).catch(() => signal.throwIfAborted());
+        await delay(250, undefined, { signal });
       }
     }
     const optional = (name, options) => waitFor(name, { ...options, error: '' }).catch(cause => {
@@ -98,6 +121,7 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
       find: state => isComposerPage(state.url) && control(state, /(?:)/, 'textbox'),
     });
     await page.clear?.(composerUrl);
+    await dismissVisiblePromos(composerUrl);
 
     // Best effort: Gemini remembers the last mode it was used in, so choose Auto explicitly.
     let mode;
@@ -152,6 +176,7 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
     }
 
     if (paths.length) {
+      await dismissVisiblePromos(composerUrl);
       const menu = await waitFor(/^(?:Upload & tools|Open upload file menu|Add files?|Add image)\b/i, { url: composerUrl, error: 'Could not open the Gemini upload menu.' });
       await page.chooseFiles(composerUrl, paths, async () => {
         await page.click(menu.node, composerUrl);
@@ -162,6 +187,7 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
       await delay(1500, undefined, { signal });
     }
 
+    await dismissVisiblePromos(composerUrl);
     const lead = tool ? '' : kind === 'video' ? 'Generate a video. ' : 'Generate an image. ';
     const refs = paths.length ? (kind === 'video' ? 'Animate the attached image into a video. ' : 'Create an image using the attached references in order. ') : '';
     const composer = await waitFor(/(?:)/, { url: composerUrl, role: 'textbox', error: 'Could not find the Gemini prompt box.' });

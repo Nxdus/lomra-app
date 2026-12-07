@@ -22,6 +22,9 @@ test("image references retain selected image order and label a duplicate only on
   expect(characterGeneration(picture, ["portrait"], [reference]).images).toEqual(["portrait"]);
   expect(() => characterGeneration({ ...picture, model: "sd/example" }, [], [reference])).toThrow("cannot use Character references");
   expect(() => characterGeneration({ ...picture, model: "google-ai/imagen-3" }, [], [reference])).toThrow("cannot use Character references");
+  const nano = characterGeneration({ ...picture, model: "google-ai/gemini-2.5-flash-image" }, ["scene"], [reference]);
+  expect(nano.images).toEqual(["scene", "portrait"]);
+  expect(nano.task.prompt).toContain("Image 2 is @น้องฝน.");
   const sdWithRefs = {
     supported: true, engine: true, engineBytes: 0, gpuBytes: 0, downloading: null, queued: [], error: null, profiles: [],
     models: [{

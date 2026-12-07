@@ -149,3 +149,57 @@ test('Gemini rejects invalid requests before opening a page', async () => {
   await expect(generateGeminiMedia({ kind: 'audio', prompt: 'x', images: [] }, new AbortController().signal, open)).rejects.toThrow('Invalid Gemini request');
   await expect(generateGeminiMedia({ kind: 'video', prompt: 'x', images: [`data:image/png;base64,${png}`, `data:image/png;base64,${png}`] }, new AbortController().signal, open)).rejects.toThrow('Invalid Gemini request');
 });
+
+test('Gemini dismisses promo popups before opening the upload menu without clicking Try it', async () => {
+  for (const dismissLabel of ['Not now', 'No thanks', 'Maybe later', 'Dismiss', 'Skip']) {
+    let current = home;
+    let promoDismissed = false;
+    let uploaded = false;
+    const calls = [];
+    const result = await generateGeminiMedia(
+      { kind: 'image', prompt: 'A blue circle', images: [`data:image/png;base64,${png}`], aspectRatio: '1:1' },
+      new AbortController().signal,
+      async () => ({
+        async state() {
+          if (current === url) {
+            return { url: current, nodes: [node('Download full size image'), node('Open menu for conversation actions'), node('Delete', 'menuitem'), node('Delete', 'button')] };
+          }
+          if (!promoDismissed && calls.includes('Create image')) {
+            return { url: current, nodes: [node('Ask Gemini', 'textbox'), node(dismissLabel), node('Try it')] };
+          }
+          if (calls.includes('Create image')) {
+            return { url: current, nodes: [node('Ask Gemini', 'textbox'), node('Add image'), node('Send message')] };
+          }
+          return {
+            url: current,
+            nodes: [node('Ask Gemini', 'textbox'), node('Open model picker, currently selected: Gemini Auto'), node('Upload & tools'), node('Create image', 'menuitemcheckbox'), node('Send message')],
+          };
+        },
+        async responseText() { return ''; },
+        async click(control) {
+          const name = control.name.value;
+          calls.push(name);
+          if (name === 'Try it') throw new Error('Should never click Try it');
+          if (name === dismissLabel) promoDismissed = true;
+          if (name === 'Send message') current = url;
+          if (name === 'Delete' && control.role.value === 'button') current = home;
+        },
+        async clear() {},
+        async chooseFiles(at, files, open) {
+          expect(at).toBe(home);
+          expect(files).toHaveLength(1);
+          uploaded = true;
+          await open();
+        },
+        async fill() { calls.push('Fill'); },
+        async download(_control, _at, output) { await writeFile(output, Buffer.from(png, 'base64')); },
+        close() { calls.push('Close'); },
+      }),
+    );
+    expect(result).toEqual({ image: `data:image/png;base64,${png}` });
+    expect(uploaded).toBe(true);
+    expect(calls).toContain(dismissLabel);
+    expect(calls).not.toContain('Try it');
+    expect(calls.indexOf(dismissLabel)).toBeLessThan(calls.indexOf('Add image'));
+  }
+}, 20_000);
