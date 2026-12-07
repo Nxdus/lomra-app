@@ -181,3 +181,28 @@ test('cli import_file and save_character round-trip through prepareToolArgs and 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cli key set saves through the bridge with the CLI token only', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lomra-cli-key-'));
+  const saved = [];
+  const bridge = createToolBridge({ health: () => ({ ready: true }), dispatch() {}, saveKey: (provider, key) => saved.push([provider, key]) });
+  const port = await bridge.listen();
+  const token = bridge.issue('cli');
+  const file = join(dir, 'bridge.json');
+  createBridgeDiscovery({ file, workspace: dir, version: '0.0.0' }).publish({ port, token });
+  const options = { env: { LOMRA_BRIDGE_FILE: file }, stdout: () => {}, stderr: () => {}, readStdin: () => 'sk-test\n' };
+
+  try {
+    expect(await runCli(['key', 'set', 'fal'], options)).toBe(0);
+    expect(await runCli(['key', 'set', 'fal', 'sk-on-the-command-line'], options)).toBe(1);
+    expect(await runCli(['key', 'remove', 'fal'], options)).toBe(0);
+    const agent = await fetch(`http://127.0.0.1:${port}/keys/fal`, {
+      method: 'PUT', headers: { authorization: `Bearer ${bridge.issue()}` }, body: '{"key":"x"}',
+    });
+    expect(agent.status).toBe(403);
+    expect(saved).toEqual([['fal', 'sk-test'], ['fal', '']]);
+  } finally {
+    bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

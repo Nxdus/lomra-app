@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { discoverBridge } from './bridge-discovery.mjs';
+import { openGui, startApp, stopApp } from './headless.mjs';
 
 function parseFlagValue(raw) {
   if (raw === 'true') return true;
@@ -80,6 +81,8 @@ function parseToolText(text) {
   try { return JSON.parse(trimmed); } catch { return text; }
 }
 
+const KEY_PROVIDERS = ['openrouter', 'fal', 'google'];
+
 async function requestBridge(bridge, path, { method = 'GET', body, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(`http://127.0.0.1:${bridge.port}${path}`, {
     method,
@@ -96,6 +99,11 @@ async function requestBridge(bridge, path, { method = 'GET', body, fetchImpl = f
 export const HELP_TEXT = `Lomra background CLI (controls a running Lomra desktop instance over loopback HTTP)
 
 Usage:
+  lomra start                              Linux: run the app in the background (no screen needed)
+  lomra stop                               Linux: close the app
+  lomra gui [--port 6080]                  Linux: use the app window from your own browser (over an SSH tunnel)
+  lomra key set <openrouter|fal|google>    Save an API key read from stdin, then restart Lomra
+  lomra key remove <openrouter|fal|google>
   lomra status                             Check connection, PID, workspace, and window readiness
   lomra tools [--names]                    List all available bridge tools and schemas
   lomra call <tool> [--json '{...}'] [--<arg> <val> ...] [--async]
@@ -132,6 +140,19 @@ export async function runCli(argv, {
   }
 
   try {
+    if (command === 'gui') {
+      const { done, ...info } = await openGui({ env, platform, homedir, fetchImpl, port: Number(flags.port ?? 6080) });
+      stdout(JSON.stringify({ ok: true, ...info }, null, 2));
+      await done;
+      return 0;
+    }
+
+    if (command === 'start' || command === 'stop') {
+      const run = command === 'start' ? startApp : stopApp;
+      stdout(JSON.stringify({ ok: true, ...await run({ env, platform, homedir, fetchImpl }) }, null, 2));
+      return 0;
+    }
+
     const bridge = await discoverBridge({ env, platform, homedir, fetchImpl });
 
     if (command === 'status' || command === 'health') {
@@ -145,6 +166,19 @@ export async function runCli(argv, {
         discoveryFile: bridge.file,
         ready: !!bridge.health?.ready,
       }, null, 2));
+      return 0;
+    }
+
+    if (command === 'key') {
+      const [, action, provider] = positional;
+      if (!['set', 'remove'].includes(action) || !KEY_PROVIDERS.includes(provider) || positional.length > 3) {
+        throw new Error(`Usage: lomra key <set|remove> <${KEY_PROVIDERS.join('|')}> (the key is read from stdin, never from the command line)`);
+      }
+      const key = action === 'set' ? readStdin().trim() : '';
+      if (action === 'set' && !key) throw new Error('No key on stdin');
+      const { status, payload } = await requestBridge(bridge, `/keys/${provider}`, { method: 'PUT', body: { key }, fetchImpl });
+      if (status !== 200) throw new Error(payload?.text || `Failed with HTTP ${status}`);
+      stdout(JSON.stringify({ ok: true, provider, saved: action === 'set', next: 'lomra stop && lomra start' }, null, 2));
       return 0;
     }
 

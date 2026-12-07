@@ -11,10 +11,11 @@ export const sdRelease = 'master-1106-532d2c1';
 export const sdEngines = {
   'win32-x64': { asset: 'sd-master-532d2c1-bin-win-vulkan-x64.zip', sha256: '3e66222c87ca27074e1fd8ce79706eef17a8aaf39949906aa1bee7e060f22ecc', bytes: 30312081 },
   'darwin-arm64': { asset: 'sd-master-532d2c1-bin-Darwin-macOS-26.7.2-arm64.zip', sha256: '8146d6ffc75f8ff8f64b62a80fffee8fb714ab65e368e202084135fa07cc6f36', bytes: 38331254 },
-  'linux-x64': { asset: 'sd-master-532d2c1-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip', sha256: 'ca30fe17f1735cdfb4c8561b75799070c25cc86a9e5438f4c0e1b163baae4e12', bytes: 42212329 },
+  // The newest build made on Ubuntu 24.04: the ones of `sdRelease` need the glibc of 26.04.
+  'linux-x64': { release: 'master-1043-3be2378', asset: 'sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip', sha256: '7608901016fb4a348bc5b75c46fc971085dadadf44e6f30daa97301844b1ce2e', bytes: 37675781 },
 };
 
-export const sdEngineUrl = (engine) => `https://github.com/leejet/stable-diffusion.cpp/releases/download/${sdRelease}/${engine.asset}`;
+export const sdEngineUrl = (engine) => `https://github.com/leejet/stable-diffusion.cpp/releases/download/${engine.release ?? sdRelease}/${engine.asset}`;
 
 /** Single-file checkpoints. `sample` hashes 64 evenly spaced 64 KiB ranges for local import deduplication. */
 export const sdModels = [

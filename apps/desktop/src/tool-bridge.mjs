@@ -13,7 +13,7 @@ const MAX_JOBS = 100;
  * Strictly loopback-bound and bearer-token authenticated; calls are forwarded to the
  * renderer and answered by `settle`.
  */
-export function createToolBridge({ dispatch, health, timeoutMs = 15 * 60_000 }) {
+export function createToolBridge({ dispatch, health, saveKey, timeoutMs = 15 * 60_000 }) {
   const tokens = new Map();
   const pending = new Map();
   const jobs = new Map();
@@ -85,6 +85,25 @@ export function createToolBridge({ dispatch, health, timeoutMs = 15 * 60_000 }) 
         ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
         ...(job.result ? { result: job.result } : {}),
       });
+    }
+    // API keys are for the person's own CLI, never for an agent run.
+    const provider = /^\/keys\/(openrouter|fal|google)$/.exec(pathname)?.[1];
+    if (request.method === 'PUT' && provider && saveKey && auth.role === 'cli') {
+      let text = '';
+      request.setEncoding('utf8');
+      request.on('data', (chunk) => {
+        text += chunk;
+        if (text.length > 2000) request.destroy();
+      });
+      request.on('end', () => {
+        let key;
+        try { ({ key } = JSON.parse(text)); } catch { /* answered below */ }
+        if (typeof key !== 'string' || key.length > 512) return reply(400, { text: 'Invalid key', isError: true });
+        Promise.resolve()
+          .then(() => saveKey(provider, key))
+          .then(() => reply(200, { ok: true }), () => reply(500, { text: 'Could not save the key', isError: true }));
+      });
+      return;
     }
     if (request.method !== 'POST' || pathname !== '/call') {
       return reply(403, { text: 'Forbidden', isError: true });

@@ -6,13 +6,18 @@
  */
 export const local3dVersion = 3;
 
-/** The uv installer (https://github.com/astral-sh/uv) that creates the Python environment. Windows only for now. */
+/** The uv installer (https://github.com/astral-sh/uv) that creates the Python environment. Windows and Linux x64. */
 const uvRelease = '0.13.9';
 export const local3dUv = {
   'win32-x64': {
     asset: 'uv-x86_64-pc-windows-msvc.zip',
     url: `https://github.com/astral-sh/uv/releases/download/${uvRelease}/uv-x86_64-pc-windows-msvc.zip`,
     sha256: 'edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb', bytes: 15567875,
+  },
+  'linux-x64': {
+    asset: 'uv-x86_64-unknown-linux-gnu.tar.gz',
+    url: `https://github.com/astral-sh/uv/releases/download/${uvRelease}/uv-x86_64-unknown-linux-gnu.tar.gz`,
+    sha256: 'a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5', bytes: 17068176,
   },
 };
 

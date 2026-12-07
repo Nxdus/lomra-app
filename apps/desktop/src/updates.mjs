@@ -63,7 +63,7 @@ export function parseSha256Digest(digest) {
 const PLATFORM_NAMES = {
   win32: { os: ['windows', 'win'], ext: '.exe' },
   darwin: { os: ['mac', 'darwin', 'osx'], ext: '.dmg' },
-  linux: { os: ['linux'], ext: '.appimage' },
+  linux: { os: ['linux'], ext: '.deb' },
 };
 
 const ARCH_ALIASES = {

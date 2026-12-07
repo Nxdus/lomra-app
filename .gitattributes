@@ -1,0 +1,2 @@
+# The Ubuntu package installs this shell script as /usr/bin/lomra.
+apps/desktop/build/linux/lomra text eol=lf
