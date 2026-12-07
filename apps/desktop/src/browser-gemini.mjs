@@ -64,6 +64,7 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
     let seen = [];
     async function waitFor(name, { url, timeout = 15_000, role = 'button', error, interval = 600, allowSignIn = false, dismissPromos = role !== menuRoles, find = state => control(state, name, role) }) {
       let deadline = Date.now() + timeout;
+      let dismissals = 0;
       for (;;) {
         signal.throwIfAborted();
         if (Date.now() >= deadline) {
@@ -87,10 +88,11 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
         if (!url && !isComposerPage(state.url) && isConversation(state.url)) url = state.url;
         const node = await find(state);
         if (node) return { node, url: state.url };
-        if (dismissPromos && isComposerPage(state.url)) {
+        if (dismissPromos && dismissals < 3 && isComposerPage(state.url)) {
           const promo = control(state, promoDismiss);
           if (promo) {
-            await page.click(promo, url ?? state.url);
+            dismissals++;
+            await page.click(promo, url ?? state.url).catch(() => signal.throwIfAborted());
             await delay(250, undefined, { signal });
             continue;
           }
@@ -105,7 +107,8 @@ export async function generateGeminiMedia({ kind, prompt, images, aspectRatio } 
         if (!sameUrl(state.url, targetUrl) || !isComposerPage(state.url)) break;
         const promo = control(state, promoDismiss);
         if (!promo) break;
-        await page.click(promo, targetUrl);
+        // Best effort: the promo may vanish first. A page that navigated away still fails at the next wait.
+        await page.click(promo, targetUrl).catch(() => signal.throwIfAborted());
         await delay(250, undefined, { signal });
       }
     }

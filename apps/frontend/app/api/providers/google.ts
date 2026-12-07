@@ -54,7 +54,8 @@ export function geminiImageResponse(result: unknown): {
   const texts: string[] = [];
   for (const candidate of res?.candidates ?? []) {
     for (const part of candidate?.content?.parts ?? []) {
-      if (!part || typeof part !== "object") continue;
+      // `thought` parts are the model's drafts and reasoning, not results.
+      if (!part || typeof part !== "object" || part.thought) continue;
       const inline = (part.inlineData ?? part.inline_data) as { mimeType?: unknown; mime_type?: unknown; data?: unknown } | undefined;
       const mime = typeof inline?.mimeType === "string" ? inline.mimeType : typeof inline?.mime_type === "string" ? inline.mime_type : undefined;
       if (mime && /^image\/(png|jpeg|webp|gif)$/.test(mime) && typeof inline?.data === "string" && inline.data) {

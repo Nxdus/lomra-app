@@ -1,7 +1,14 @@
 // @ts-expect-error Bun provides this module at test runtime.
 import { expect, test } from "bun:test";
 import type { VisibleImage } from "@/components/image-canvas";
-import { listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeCanvasItem } from "./bridge-tools";
+import { catalogLoader, listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeCanvasItem } from "./bridge-tools";
+
+test("catalogLoader reports a failed catalog instead of passing it off as empty", async () => {
+  const catalogs = catalogLoader();
+  expect(await catalogs.load("picture", Promise.resolve(["a"]))).toEqual(["a"]);
+  expect(await catalogs.load("video", Promise.reject(new Error("timeout")))).toEqual([]);
+  expect(catalogs.failed).toEqual(["video"]);
+});
 
 function fakeItem(id: string, name: string, type = "image/png"): VisibleImage {
   return {

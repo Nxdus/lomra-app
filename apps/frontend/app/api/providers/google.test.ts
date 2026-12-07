@@ -56,6 +56,8 @@ test("builds Gemini native generateContent image request with inlineData referen
     candidates: [{
       content: {
         parts: [
+          { thought: true, text: "Planning the layout." },
+          { thought: true, inlineData: { mimeType: "image/png", data: "DRAFT" } },
           { text: "Here is the image." },
           { inlineData: { mimeType: "image/png", data: "CCCC" } },
           { inline_data: { mime_type: "image/webp", data: "DDDD" } },

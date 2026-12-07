@@ -30,7 +30,7 @@ const isConversation = url => conversation.test(pageKey(url));
 const isComposerRoute = url => composerRoute.test(pageKey(url));
 
 /** Evaluates whether a ChatGPT URL transition stays within the active image request, requires sign-in, or navigated away. */
-export function resolveChatGPTNavigation(currentUrl, trackedUrl, { allowSignIn = false, allowConversation = true } = {}) {
+export function resolveChatGPTNavigation(currentUrl, trackedUrl, { allowSignIn = false, allowConversation = false } = {}) {
   const currentKey = pageKey(currentUrl);
   if (authRoute.test(currentKey)) {
     return {
@@ -100,10 +100,12 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
     async function signIn() {
       if (signIns++ || !await page.signIn()) throw new Error('Sign in to ChatGPT in the Lomra sign-in window, then retry.');
     }
-    async function waitFor(name, { url, timeout = 15_000, role, error, interval = 600, allowSignIn = false, dismissPromos = role !== menuRoles }) {
+    // `allowConversation` is only for the wait after Send: earlier, a chat URL is one of the user's own chats.
+    async function waitFor(name, { url, timeout = 15_000, role, error, interval = 600, allowSignIn = false, allowConversation = false, dismissPromos = role !== menuRoles }) {
       let deadline = Date.now() + timeout;
       let trackedUrl = url;
       let seen = [];
+      let dismissals = 0;
       for (;;) {
         signal.throwIfAborted();
         if (Date.now() >= deadline) {
@@ -123,7 +125,7 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
           trackedUrl = home;
           continue;
         }
-        const nav = resolveChatGPTNavigation(state.url, trackedUrl, { allowSignIn });
+        const nav = resolveChatGPTNavigation(state.url, trackedUrl, { allowSignIn, allowConversation });
         if (nav.action === 'sign-in') {
           await signIn();
           deadline = Date.now() + timeout;
@@ -134,16 +136,18 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
           throw new Error(nav.reason);
         }
         trackedUrl = state.url;
-        const node = control(state, name, role);
-        if (node) return { node, url: state.url };
-        if (dismissPromos && isComposerRoute(state.url)) {
+        // Close promos before returning the target, which they can cover. Capped and best effort: a banner may stay.
+        if (dismissPromos && dismissals < 3 && isComposerRoute(state.url)) {
           const promo = control(state, promoDismiss);
           if (promo) {
-            await page.click(promo, state.url);
+            dismissals++;
+            await page.click(promo, state.url).catch(() => signal.throwIfAborted());
             await delay(250, undefined, { signal });
             continue;
           }
         }
+        const node = control(state, name, role);
+        if (node) return { node, url: state.url };
         await delay(interval, undefined, { signal });
       }
     }
@@ -187,7 +191,8 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
     const add = await waitFor(/^Add files and more$/i, { url: activeUrl, error: 'Could not open the ChatGPT tools menu.' });
     activeUrl = add.url;
     await page.click(add.node, activeUrl);
-    const create = await waitFor(/^Create image\b/i, { url: activeUrl, error: 'Create image is unavailable in this ChatGPT session.' });
+    // No promo clicks while the menu is open: clicking elsewhere would close it.
+    const create = await waitFor(/^Create image\b/i, { url: activeUrl, dismissPromos: false, error: 'Create image is unavailable in this ChatGPT session.' });
     activeUrl = create.url;
     await page.click(create.node, activeUrl);
     const { warning: thinking, url: thinkingUrl } = await maxThinking(activeUrl);
@@ -198,7 +203,7 @@ export async function generateBrowserImage({ prompt, images, aspectRatio } = {},
     activeUrl = send.url;
     await page.click(send.node, activeUrl);
 
-    const preview = await waitFor(/^Generated image \d+$/i, { url: isConversation(activeUrl) ? activeUrl : undefined, timeout: 8 * 60_000, interval: 2500, dismissPromos: false, error: 'ChatGPT did not return an image in time. Check your ChatGPT history for the result or a usage limit.' });
+    const preview = await waitFor(/^Generated image \d+$/i, { allowConversation: true, timeout: 8 * 60_000, interval: 2500, dismissPromos: false, error: 'ChatGPT did not return an image in time. Check your ChatGPT history for the result or a usage limit.' });
     const url = preview.url;
     if (!isConversation(url)) throw new Error('Could not identify the ChatGPT image conversation.');
     await page.click(preview.node, url);

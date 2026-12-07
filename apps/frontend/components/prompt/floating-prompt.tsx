@@ -18,7 +18,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 import { imagePreview, MAX_MEDIA_ITEMS, promptContent, textMediaParts, type MediaPart } from "./media";
 import { validateImageOperation, type ImageOperation } from "./image-tools";
 import { isLocalPictureModel, mediaToolModel, pictureAiOperation, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
-import { listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
+import { catalogLoader, listCloudAndBrowserModels, mergeSelectedModels, resolveBridgeSelection, summarizeAddedItems, summarizeCanvasItem } from "./bridge-tools";
 import type { CatalogModel } from "./model-selector-options";
 import { downloadPictureAiModel } from "@/hooks/use-picture-ai";
 import { localModelSize } from "@/components/ollama-settings";
@@ -809,15 +809,14 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
 
     if (name === "list_models") {
       const agentsBridge = desktopAgents();
-      const catalogSignal = AbortSignal.timeout(3000);
-      const loadCatalog = async (category: "picture" | "video" | "3d") => {
-        try {
-          const response = await fetch(`/api/models?category=${category}`, { signal: catalogSignal });
-          return response.ok ? ((await response.json()) as { models?: CatalogModel[] }).models ?? [] : [];
-        } catch {
-          return [];
-        }
-      };
+      // Longer than the 15 s `/api/models` gives the upstream catalog.
+      const catalogSignal = AbortSignal.timeout(20_000);
+      const catalogs = catalogLoader();
+      const loadCatalog = (category: "picture" | "video" | "3d") => catalogs.load(category,
+        fetch(`/api/models?category=${category}`, { signal: catalogSignal }).then(async (response) => {
+          if (!response.ok) throw new Error("Catalog unavailable");
+          return ((await response.json()) as { models?: CatalogModel[] }).models ?? [];
+        }));
       const [sdInfo, local3dInfo, pictureInfo, customModels, hiddenModels, pictureCatalog, videoCatalog, threeDCatalog, googleCatalog, hasCodex] = await Promise.all([
         desktopSd()?.status().catch(() => null),
         desktopLocal3d()?.status().catch(() => null),
@@ -828,9 +827,8 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         loadCatalog("video"),
         loadCatalog("3d"),
         keys.google
-          ? (request("google", { action: "models", signal: catalogSignal }) as Promise<{ models?: { id: string; name: string; category: string }[] }>)
-              .then((res) => res.models ?? [])
-              .catch(() => [])
+          ? catalogs.load("google", (request("google", { action: "models", signal: catalogSignal }) as Promise<{ models?: { id: string; name: string; category: string }[] }>)
+              .then((res) => res.models ?? []))
           : Promise.resolve([]),
         agentsBridge?.hasCodexSubscription ? agentsBridge.hasCodexSubscription().catch(() => false) : Promise.resolve(false),
       ]);
@@ -884,7 +882,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
             })),
           } : null,
           browser: { models: browserModels },
-          cloud: { models: cloudModels },
+          cloud: { models: cloudModels, ...(catalogs.failed.length ? { failedCatalogs: catalogs.failed } : {}) },
         }),
       };
     }

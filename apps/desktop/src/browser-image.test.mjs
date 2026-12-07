@@ -103,7 +103,8 @@ test('resolveChatGPTNavigation allows SPA composer/chat transitions and rejects 
   expect(safeUrl('https://chatgpt.com/auth/login?code=secret#frag')).toBe('https://chatgpt.com/auth/login');
   expect(resolveChatGPTNavigation('https://chatgpt.com/?model=gpt-5', home)).toEqual({ action: 'ok', url: 'https://chatgpt.com/?model=gpt-5' });
   expect(resolveChatGPTNavigation('https://chatgpt.com/images', home)).toEqual({ action: 'ok', url: 'https://chatgpt.com/images' });
-  expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123?temp=1', home)).toEqual({
+  expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123', home).action).toBe('error');
+  expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123?temp=1', home, { allowConversation: true })).toEqual({
     action: 'ok', url: 'https://chatgpt.com/c/abc-123?temp=1', enteredConversation: true,
   });
   expect(resolveChatGPTNavigation('https://chatgpt.com/c/abc-123?view=image', 'https://chatgpt.com/c/abc-123')).toEqual({
@@ -169,6 +170,40 @@ test('ChatGPT tracks fresh chat creation when URL transitions through /images an
   expect(result.image).toBe(image);
   expect(calls.some(([name]) => name === 'Not now')).toBe(true);
   expect(calls.some(([name]) => name === 'Try it')).toBe(false);
+}, 10_000);
+
+test('ChatGPT never types into or archives an existing chat it lands on before Send', async () => {
+  for (const landsAfter of [0, 1]) {
+    let clicks = 0;
+    const calls = [];
+    await expect(generateBrowserImage({ prompt: 'A blue circle', images: [] },
+      new AbortController().signal, async () => ({
+        async state() {
+          return { url: clicks < landsAfter ? home : `${home}c/old-chat`, nodes: [node('Ask ChatGPT', 'textbox'), node('Add files and more')] };
+        },
+        async click() { clicks++; calls.push('Click'); },
+        async fill() { calls.push('Fill'); },
+        async openArchiveMenu() { calls.push('Archive'); },
+        close() {},
+      }))).rejects.toThrow('navigated away');
+    expect(calls).toEqual(Array(landsAfter).fill('Click'));
+  }
+});
+
+test('ChatGPT closes a promo covering a ready control, and a promo that cannot be clicked does not stop the request', async () => {
+  const calls = [];
+  await expect(generateBrowserImage({ prompt: 'A blue circle', images: [] },
+    new AbortController().signal, async () => ({
+      async state() { return { url: home, nodes: [node('Got it'), node('Ask ChatGPT', 'textbox'), node('Add files and more')] }; },
+      async click(control) {
+        calls.push(control.name.value);
+        if (control.name.value === 'Got it') throw new Error('detached');
+        throw new Error('stop');
+      },
+      close() {},
+    }))).rejects.toThrow('stop');
+  // Three attempts at most per wait, for the prompt box and then the tools menu.
+  expect(calls).toEqual([...Array(6).fill('Got it'), 'Add files and more']);
 }, 10_000);
 
 test('ChatGPT auth redirect triggers signIn initially and fails clearly with safe URL mid-request', async () => {

@@ -205,6 +205,18 @@ function isLocalOrAgentModel(id: string) {
   return isSdModel(id) || isLocal3dModel(id) || isOllamaModel(id) || !!localAgentModel(id);
 }
 
+/** Turns a failed catalog request into an empty list and records its name, so a listing can say it is incomplete. */
+export function catalogLoader() {
+  const failed: string[] = [];
+  return {
+    failed,
+    load: <T>(name: string, request: Promise<T[]>) => request.catch((): T[] => {
+      failed.push(name);
+      return [];
+    }),
+  };
+}
+
 /** Collects available cloud and browser picture/video/3D models with capabilities (never includes API keys or secrets). */
 export function listCloudAndBrowserModels(input: {
   selected?: { picture?: string | null; video?: string | null; three_d?: string | null };
