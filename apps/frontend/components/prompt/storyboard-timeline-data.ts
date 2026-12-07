@@ -118,7 +118,27 @@ export function resolveStoryboardTimeline(board: Storyboard, edit = board.timeli
   };
 }
 
-export type StoryboardTimelinePlan = ReturnType<typeof resolveStoryboardTimeline>;
+export type StoryboardTimelinePlan = ReturnType<typeof resolveStoryboardTimeline> & { transition?: string };
+
+export function storyboardTransitionPlan(board: Storyboard, index: number): StoryboardTimelinePlan | undefined {
+  const previous = board.shots?.[index - 1];
+  const next = board.shots?.[index];
+  if (!previous || !next) return;
+  const edit = board.timeline ?? defaultTimeline;
+  const tail = timelineShotClip(previous, edit);
+  const head = timelineShotClip(next, edit);
+  if (!tail.fileId || !head.fileId) return;
+  return {
+    transition: `Shots ${index} → ${index + 1}`,
+    aspectRatio: edit.aspectRatio,
+    clips: [
+      { fileId: tail.fileId, start: Math.max(tail.start, tail.end - 1), seconds: 1, mute: tail.mute },
+      { fileId: head.fileId, start: head.start, seconds: 1, mute: head.mute },
+    ],
+    audio: [],
+    captions: [],
+  };
+}
 
 export async function storyboardTimelineRenderInput(
   plan: StoryboardTimelinePlan,
