@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { googleFlowModel, googlePicsModel, googleVidsModel } from "@/lib/workspace-media";
 import {
   browserProvider,
   geminiProvider,
@@ -45,6 +46,27 @@ const baseInput = {
   geminiModel: "gemini-browser/create-image",
   selectedProviderId: null,
 };
+
+test("offers Google Pics and Google Vids in their desktop categories without API keys", () => {
+  for (const [category, id, name] of [
+    ["picture", googlePicsModel, "Google Pics"],
+    ["video", googleVidsModel, "Google Vids"],
+  ] as const) {
+    const input = { ...baseInput, category, workspaceAvailable: true, selectedProviderId: id };
+    assert.deepEqual(resolveAddModelOptions(input).availableOptions, [{ id, name }]);
+    assert.equal(modelApiKeyProvider(`${category}:${id}`), undefined);
+    assert.equal(resolveAddModelOptions({ ...input, workspaceAvailable: false }).providerOptions.some((item) => item.id === id), false);
+    assert.equal(resolveAddModelOptions({ ...input, existingValues: new Set([`${category}:${id}`]) }).providerOptions.some((item) => item.id === id), false);
+  }
+});
+
+test("offers Google Flow for video when the Flow bridge is available", () => {
+  const input = { ...baseInput, category: "video" as const, flowAvailable: true, selectedProviderId: googleFlowModel };
+  assert.deepEqual(resolveAddModelOptions(input).availableOptions, [{ id: googleFlowModel, name: "Google Flow" }]);
+  assert.equal(modelApiKeyProvider(`video:${googleFlowModel}`), undefined);
+  assert.equal(resolveAddModelOptions({ ...input, flowAvailable: false }).providerOptions.some(({ id }) => id === googleFlowModel), false);
+  assert.equal(resolveAddModelOptions({ ...input, category: "picture" }).providerOptions.some(({ id }) => id === googleFlowModel), false);
+});
 
 test("hides ChatGPT and Gemini when their single model is already added", () => {
   const initial = resolveAddModelOptions(baseInput);

@@ -11,6 +11,7 @@ import { loadSdSettings, rememberSdSeed, sdSettingsOf } from "@/lib/sd-settings-
 import { restoreRatio, sdPicture } from "./sd-image";
 import type { Provider, ProviderRequest } from "@/components/api-provider";
 import type { CanvasSource } from "@/lib/image-canvas/canvas-harness";
+import { googleFlowModel, googlePicsModel, googleVidsModel, workspaceMediaName } from "@/lib/workspace-media";
 
 export type Category = "picture" | "video" | "3d";
 import { isMultiview, multiviewError, multiviewInput, type ModelView, type ModelViews } from "./multiview";
@@ -35,7 +36,7 @@ type RequestProvider = (provider: Provider, options: ProviderRequest) => Promise
 /** Models from Google AI Studio carry this prefix; everything else is routed through OpenRouter. */
 export const modelProvider = (model: string): "google" | "openrouter" => model.startsWith("google-ai/") ? "google" : "openrouter";
 /** Whether a video model can start from a picture. Google's Veo API takes text only; Gemini Omni, Gemini Create video and OpenRouter models take a first frame. */
-export const videoStartImage = (model: string) => !!model && (modelProvider(model) !== "google" || model.startsWith("google-ai/gemini-omni-"));
+export const videoStartImage = (model: string) => !!model && model !== googleVidsModel && (modelProvider(model) !== "google" || model.startsWith("google-ai/gemini-omni-"));
 /** Models installed in Ollama run on this computer and carry this prefix. */
 export const ollamaPrefix = "ollama/";
 export const isOllamaModel = (model: string) => model.startsWith(ollamaPrefix);
@@ -53,7 +54,7 @@ export const browserImageModel = "chatgpt-browser/create-image";
 export const geminiImageModel = "gemini-browser/create-image";
 export const geminiVideoModel = "gemini-browser/create-video";
 /** Models that run in the signed-in ChatGPT or Gemini web app instead of through an API key. */
-export const isBrowserModel = (model: string) => model === browserImageModel || model === geminiImageModel || model === geminiVideoModel;
+export const isBrowserModel = (model: string) => model === browserImageModel || model === geminiImageModel || model === geminiVideoModel || !!workspaceMediaName(model);
 
 export function selectedModel(models: string[], category: string) {
   return models.find((model) => model.startsWith(`${category}:`))?.slice(category.length + 1);
@@ -198,6 +199,47 @@ export async function generate(
       if ("error" in result) throw new Error(result.error);
       if (result.warning) update({ summary: `${"video" in result ? "Video" : "Image"} generated in Gemini and added to the canvas. Note: ${result.warning}` });
       return "video" in result ? [{ url: result.video, name: "Video", kind: "video" }] : [{ url: result.image, name: "Image 1", kind: "image" }];
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+  if (task.model === googleFlowModel) {
+    if (task.category !== "video" || task.mediaTool || task.requestId) throw new Error("Google Flow creates a new video clip.");
+    if (images.length > 1 || (task.startImage && !images.length)) throw new Error("Google Flow accepts one starting frame. Select one picture.");
+    const bridge = desktopAgents();
+    if (!bridge?.browserFlow) throw new Error("Google Flow requires an up-to-date Lomra desktop app.");
+    const abort = () => bridge.cancelBrowserImage?.(task.id);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      update({ status: "Waiting for export · Google Flow" });
+      const result = await bridge.browserFlow(task.id, { prompt: task.prompt, frame: images[0] });
+      signal.throwIfAborted();
+      if ("error" in result) throw new Error(result.error);
+      return [{ url: result.video, name: "Google Flow", kind: "video" }];
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+  const workspace = workspaceMediaName(task.model);
+  if (workspace) {
+    const kind = task.model === googlePicsModel ? "image" : "video";
+    if (task.mediaTool || task.requestId || images.length || task.startImage || task.category !== (kind === "image" ? "picture" : "video")) {
+      throw new Error(`${workspace} in Lomra accepts a text prompt for a new ${kind}.`);
+    }
+    const bridge = desktopAgents();
+    if (!bridge?.browserWorkspaceMedia) throw new Error(`${workspace} requires an up-to-date Lomra desktop app.`);
+    const abort = () => bridge.cancelBrowserImage?.(task.id);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      update({ status: `Waiting for export · ${workspace}` });
+      const result = await bridge.browserWorkspaceMedia(task.id, { kind, prompt: task.prompt });
+      signal.throwIfAborted();
+      if ("error" in result) throw new Error(result.error);
+      if ("video" in result && result.warning) {
+        update({ summary: result.warning });
+        return [{ url: result.video, name: `${workspace} (original)`, kind: "video" }];
+      }
+      return "video" in result ? [{ url: result.video, name: workspace, kind: "video" }] : [{ url: result.image, name: workspace, kind: "image" }];
     } finally {
       signal.removeEventListener("abort", abort);
     }

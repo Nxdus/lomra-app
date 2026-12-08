@@ -29,6 +29,8 @@ export type DesktopAgentApi = {
   browserSignInGemini?(): Promise<boolean>;
   /** Makes one image or video in the signed-in Gemini web app. */
   browserGemini?(id: string, input: { kind: "image" | "video"; prompt: string; images: string[]; aspectRatio?: string }): Promise<({ image: string } | { video: string }) & { warning?: string } | { error: string }>;
+  browserWorkspaceMedia?(id: string, input: { kind: "image" | "video"; prompt: string }): Promise<{ image: string } | { video: string; warning?: string } | { error: string }>;
+  browserFlow?(id: string, input: { prompt: string; frame?: string }): Promise<{ video: string } | { error: string }>;
   cancelBrowserImage?(id: string): void;
   /** Usage windows the agent can report without a request (Codex); empty otherwise. */
   limits(id: string): Promise<AgentLimit[]>;

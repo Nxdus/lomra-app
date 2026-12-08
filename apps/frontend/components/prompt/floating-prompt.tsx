@@ -29,6 +29,8 @@ import { chatTimeline } from "./chat-timeline";
 import { ModelSelector } from "./model-selector";
 import { useSd } from "@/hooks/use-sd";
 import { filterSdSettings, incompatibleSdSettings, pictureCapabilities, sdModelUnavailable } from "@/lib/picture-capabilities";
+import { googleFlowModel, googlePicsModel, googleVidsModel, workspaceMediaName } from "@/lib/workspace-media";
+import { sdPicture } from "./sd-image";
 import { ImageOptionsPopover } from "./image-options-popover";
 import { Local3dOptionsPopover } from "./local3d-options-popover";
 import { toast } from "@/components/ui/toast";
@@ -509,6 +511,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         if (addedId) addedIds?.push(addedId);
         else imported = false;
       }
+      if (summary && task.model === googleVidsModel) toast.add({ title: summary, type: "warning" });
       if (imported) setExpanded((current) => current.filter((id) => id !== task.id));
       return summary || `${task.category} generated with ${task.model}: ${task.prompt}`;
     } catch (cause) {
@@ -855,6 +858,8 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         browserSupport: {
           chatgpt: !!agentsBridge?.browserImage && hasCodex,
           gemini: !!agentsBridge?.browserGemini,
+          workspace: !!agentsBridge?.browserWorkspaceMedia,
+          flow: !!agentsBridge?.browserFlow,
         },
         sdStatus: sdInfo,
       });
@@ -1464,10 +1469,18 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
   }
 
   /** The picture of a shot as a data URL, the first frame of its clip. */
-  async function shotPicture(shot: Shot, signal: AbortSignal) {
+  async function shotPicture(shot: Shot, signal: AbortSignal, model: string) {
     if (shot.generatedId) {
       const blob = await storageFile(shot.generatedId);
       if (!blob) throw new Error("Could not load a shot image.");
+      if (model === googleFlowModel) {
+        const url = URL.createObjectURL(blob);
+        try {
+          return (await sdPicture(url, signal)).url;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
       return imagePreview(new File([blob], "Shot"), signal);
     }
     return storyImages[shot.image!].url;
@@ -1475,7 +1488,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
 
   function createTake(shot: Shot, model: string, label: string, signal: AbortSignal, aspectRatio?: string, resume = false) {
     return generateShotTake({
-      shot, model, aspectRatio, resume, request, signal, loadPicture: shotPicture, updateShot: updateShotById,
+      shot, model, aspectRatio, resume, request, signal, loadPicture: (shot, signal) => shotPicture(shot, signal, model), updateShot: updateShotById,
       saveFile: (file, signal) => saveStoryboardFile(file, label, signal),
       onStatus: (next) => { if (!signal.aborted) setStatus(`${next} · ${label}`); },
     });
@@ -1789,6 +1802,34 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     }
     if (localEngine) return sendToAgent(localEngine);
     if (!llm) {
+      const pics = pictureModel === googlePicsModel;
+      const vids = videoModel === googleVidsModel || videoModel === googleFlowModel;
+      if (pics && vids) {
+        notifyError("Select one Google media model, or select an LLM to route your prompt.");
+        return;
+      }
+      if (pics || vids) {
+        if (selection.length) {
+          notifyError("Deselect canvas items to generate from a text prompt in Google.");
+          return;
+        }
+        const controller = new AbortController();
+        active.current = controller;
+        const task: Generation = {
+          id: crypto.randomUUID(), category: pics ? "picture" : "video", model: pics ? googlePicsModel : videoModel,
+          prompt: prompt.trim(), status: "Queued", messageIndex: history.length,
+        };
+        try {
+          await submitMessage(controller.signal);
+          setGenerations((current) => [...current, task]);
+          setExpanded((current) => [...current, task.id]);
+          await runTask(task, controller.signal);
+        } finally {
+          active.current = null;
+          setStatus("");
+        }
+        return;
+      }
       notifyError("Select an LLM first");
       return;
     }
@@ -2129,7 +2170,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
           <DialogHeader>
             <DialogTitle>Generate clip take?</DialogTitle>
             <DialogDescription>
-              Generate one clip with {takePlan.model} using your video model’s credits or limits.
+              Generate one clip with {workspaceMediaName(takePlan.model) ?? takePlan.model} using your video model’s credits or limits.
               {modelPrices.has(`video:${takePlan.model}`) && ` Model rate: ${modelPrices.get(`video:${takePlan.model}`)}.`}
             </DialogDescription>
           </DialogHeader>

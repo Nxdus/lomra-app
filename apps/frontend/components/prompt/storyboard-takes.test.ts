@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { googleFlowModel } from "@/lib/workspace-media";
 import { maxShotTakes, validStoryboard, type Shot } from "./storyboard-data";
 import { generateShotTake, matchingShotTakeJob, normalizeShotTakes, selectedShotTake, selectShotTake, shotTakes, shotTakeSource } from "./storyboard-takes";
 
@@ -9,6 +10,37 @@ const shot: Shot = {
 };
 const model = "example/video";
 const savedJob = { requestId: "known-job", source: shotTakeSource(shot), model, aspectRatio: "16:9" };
+
+test("sends the shot frame to Flow and selects its returned clip without replacing earlier takes", async () => {
+  const frame = "data:image/jpeg;base64,/9j/";
+  const clip = "data:video/mp4;base64,AAAA";
+  let current = shot;
+  Object.assign(globalThis, { window: { lomra: { agent: { browserFlow: async (_id: string, input: { frame?: string; prompt: string }) => {
+    assert.equal(input.frame, frame);
+    assert.equal(input.prompt, shotTakeSource(shot).prompt);
+    return { video: clip };
+  } } } } });
+  try {
+    await generateShotTake({
+      shot, model: googleFlowModel, signal: new AbortController().signal,
+      request: async () => { throw new Error("Flow should use the desktop bridge"); },
+      loadPicture: async () => frame,
+      saveFile: async (file) => {
+        assert.equal(file.url, clip);
+        return "flow-clip";
+      },
+      updateShot: (id, update) => {
+        assert.equal(id, shot.id);
+        current = update(current);
+      },
+    });
+    assert.deepEqual(shotTakes(current).map(({ fileId }) => fileId), ["legacy", "flow-clip"]);
+    assert.equal(selectedShotTake(current)?.model, googleFlowModel);
+    assert.equal(current.selectedTakeId, "flow-clip");
+  } finally {
+    delete (globalThis as { window?: unknown }).window;
+  }
+});
 
 test("reads legacy clips and captures their source before editing", () => {
   assert.equal(selectedShotTake(shot)?.fileId, "legacy");

@@ -1,4 +1,5 @@
 import type { KeyedProvider } from "@/components/api-provider";
+import { googleFlowModel, googlePicsModel, googleVidsModel, workspaceMediaName } from "@/lib/workspace-media";
 import { localAgentModel } from "./agent-chat";
 import { isBrowserModel, isLocal3dModel, isOllamaModel, isSdModel, modelProvider } from "./generation";
 
@@ -47,6 +48,8 @@ export function resolveAddModelOptions(input: {
   browserImageModel: string;
   geminiAvailable: boolean;
   geminiModel: string;
+  workspaceAvailable?: boolean;
+  flowAvailable?: boolean;
   selectedProviderId: string | null;
 }) {
   const { category, defaultProvider, existingValues } = input;
@@ -80,6 +83,11 @@ export function resolveAddModelOptions(input: {
   const geminiOptions = (category === "picture" || category === "video") && input.geminiAvailable
     ? [{ id: input.geminiModel, name: category === "video" ? "Create video" : "Create image" }].filter(isAvailable)
     : [];
+  const workspaceOptions = [
+    ...(category === "picture" && input.workspaceAvailable ? [googlePicsModel] : []),
+    ...(category === "video" && input.workspaceAvailable ? [googleVidsModel] : []),
+    ...(category === "video" && input.flowAvailable ? [googleFlowModel] : []),
+  ].map((id) => ({ id, name: workspaceMediaName(id)! })).filter(isAvailable);
 
   const providerOptions: ProviderOption[] = [
     ...(input.catalogStatus !== "ready" || defaultOptions.length > 0
@@ -100,6 +108,7 @@ export function resolveAddModelOptions(input: {
       : []),
     ...(browserOptions.length > 0 ? [{ id: browserProvider, name: browserProvider }] : []),
     ...(geminiOptions.length > 0 ? [{ id: geminiProvider, name: geminiProvider }] : []),
+    ...workspaceOptions,
   ];
 
   const selectedProvider = providerOptions.find(({ id }) => id === input.selectedProviderId) ?? providerOptions[0];
@@ -113,7 +122,10 @@ export function resolveAddModelOptions(input: {
   const selectedBrowser = category === "picture" && input.browserAvailable && activeId === browserProvider;
   const selectedGemini = (category === "picture" || category === "video") && input.geminiAvailable && activeId === geminiProvider;
 
-  const availableOptions: CatalogModel[] = selectedBrowser
+  const workspaceOption = workspaceOptions.find(({ id }) => id === activeId);
+  const availableOptions: CatalogModel[] = workspaceOption
+    ? [workspaceOption]
+    : selectedBrowser
     ? browserOptions
     : selectedGemini
       ? geminiOptions

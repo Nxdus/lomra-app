@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configureAccessibility, enableAccessibility } from './accessibility.mjs';
@@ -22,6 +23,7 @@ import { createLocal3d, nvidiaMemory } from './local3d.mjs';
 import { createToolBridge, toolConfig } from './tool-bridge.mjs';
 import { generateBrowserImage } from './browser-image.mjs';
 import { generateGeminiMedia } from './browser-gemini.mjs';
+import { generateWorkspaceMedia } from './browser-workspace-media.mjs';
 import { openChatGPTPage, openGeminiPage, signInChatGPT, signInGemini } from './browser-image-page.mjs';
 import { defaultSpeechModel, speechModelInstalled, speechModels } from './speech-models.mjs';
 import { createUpdates, isReleaseUrl } from './updates.mjs';
@@ -266,6 +268,38 @@ ipcMain.handle('agent:browserGemini', async (event, id, input) => {
   }
 });
 ipcMain.on('agent:browserImage-cancel', (event, id) => { if (trusted(event)) imageRuns.get(id)?.abort(); });
+ipcMain.handle('agent:browserWorkspaceMedia', async (event, id, input) => {
+  if (!trusted(event)) throw new Error('Untrusted sender');
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || imageRuns.has(id)) throw new Error('Invalid Google Workspace run.');
+  const controller = new AbortController();
+  imageRuns.set(id, controller);
+  try {
+    if (input?.kind === 'video') {
+      const tool = ffmpeg();
+      const status = tool.status();
+      if (!status.supported) throw new Error('The video tool for Google Vids cropping is unavailable on this computer.');
+      if (!status.installed && !status.downloading) {
+        const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+          title: 'Google Vids',
+          message: 'Download the video tool?',
+          detail: `Lomra uses the video tool to crop the visible watermark before importing Google Vids clips. This is a one-time download of about ${Math.round(status.bytes / 1_000_000)} MB.`,
+          buttons: ['Download', 'Cancel'], defaultId: 0, cancelId: 1,
+        });
+        controller.signal.throwIfAborted();
+        if (response !== 0) throw new Error('Google Vids generation canceled.');
+        tool.download();
+      }
+      while (tool.status().downloading) await delay(250, undefined, { signal: controller.signal });
+      if (!tool.status().installed) throw new Error(tool.status().error ?? 'Could not install the video tool.');
+      return await generateWorkspaceMedia(input, controller.signal, undefined, tool.cropVids);
+    }
+    return await generateWorkspaceMedia(input, controller.signal);
+  } catch (cause) {
+    return { error: cause instanceof Error ? cause.message : 'Google Workspace generation failed.' };
+  } finally {
+    imageRuns.delete(id);
+  }
+});
 // Voice input models. The app asks before downloading (components/prompt/speech-download.tsx).
 const speechModel = (id) => speechModels.find((model) => model.id === (id ?? defaultSpeechModel));
 // null when voice input uses an external Whisper (WHISPER_URL), which the app does not manage.
@@ -506,7 +540,7 @@ app.whenReady().then(async () => {
       const agent = await window.webContents.executeJavaScript(`(async () => {
         const api = window.lomra?.agent;
         if (!api) return 'no bridge';
-        if (typeof await api.hasCodexSubscription() !== 'boolean' || typeof api.browserImage !== 'function' || typeof api.browserGemini !== 'function') throw new Error('Browser generation bridge unavailable');
+        if (typeof await api.hasCodexSubscription() !== 'boolean' || typeof api.browserImage !== 'function' || typeof api.browserGemini !== 'function' || typeof api.browserWorkspaceMedia !== 'function' || typeof api.browserFlow !== 'function') throw new Error('Browser generation bridge unavailable');
         const list = await api.list();
         const modelCatalog = await api.models('claude');
         if (!modelCatalog.length) throw new Error('Agent model catalog unavailable');

@@ -1,5 +1,6 @@
 import type { SdCapabilities, SdModel, SdProfile, SdRange, SdStatus } from "./desktop";
 import { sdNegativePromptLimit, sdRanges, validSdRangeNumber, type SdNumber, type SdSettings } from "./sd-settings";
+import { googlePicsModel } from "./workspace-media";
 
 export type PictureCapabilities = SdCapabilities & {
   maxInputImages: number;
@@ -80,6 +81,7 @@ export function pictureCapabilities(model: string, sdStatus?: SdStatus | null): 
       negativePromptLimit: sdNegativePromptLimit,
     };
   }
+  if (model === googlePicsModel) return googleCapabilities;
   if (model.startsWith("google-ai/")) {
     return model.startsWith("google-ai/gemini-") ? hostedCapabilities : googleCapabilities;
   }

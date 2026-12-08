@@ -125,6 +125,30 @@ test('stitch needs the tool downloaded first', async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('crops a Vids export while copying its audio', async () => {
+  const { ffmpeg, dir } = await installed({
+    spawnProcess: (_command, args) => {
+      expect(args).toContain('-filter_complex');
+      expect(args[args.indexOf('-filter_complex') + 1]).toContain('crop=');
+      expect(args[args.indexOf('-filter_complex') + 1]).toContain('scale=rw:rh');
+      expect(args[args.indexOf('-c:a') + 1]).toBe('copy');
+      return { on(event, callback) {
+        if (event === 'exit') queueMicrotask(() => {
+          writeFileSync(args.at(-1), 'cropped');
+          callback(0);
+        });
+      } };
+    },
+  });
+  try {
+    const output = join(dir, 'cropped.mp4');
+    await ffmpeg.cropVids(join(dir, 'vids.mp4'), output, new AbortController().signal);
+    expect(readFileSync(output, 'utf8')).toBe('cropped');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('stitch probes each clip, runs ffmpeg without the secret and returns the video', async () => {
   const calls = [];
   let subtitles;

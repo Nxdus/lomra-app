@@ -108,7 +108,7 @@ test("preflight blocks missing or incompatible video models", async () => {
   assert.equal(incompatible.ok, false);
   assert.equal(
     incompatible.blockers[0].message,
-    "This video model cannot start from a picture. Choose Gemini Omni, Gemini Create video or an OpenRouter video model.",
+    "This video model cannot start from a picture. Choose Google Flow, Gemini Omni, Gemini Create video or an OpenRouter video model.",
   );
 });
 
