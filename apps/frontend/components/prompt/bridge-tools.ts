@@ -3,6 +3,7 @@ import type { SdStatus } from "@/lib/desktop";
 import { canvasFileKind } from "@/lib/image-canvas/image-canvas-storage";
 import { validAspectRatio } from "@/lib/image-canvas/provenance-setup";
 import { pictureCapabilities } from "@/lib/picture-capabilities";
+import { googleFlowModel, googlePicsModel, googleVidsModel, workspaceMediaName } from "@/lib/workspace-media";
 import {
   browserImageModel,
   geminiImageModel,
@@ -130,7 +131,7 @@ export function mergeSelectedModels(
 }
 
 export type ListedModelKind = "picture" | "video" | "3d";
-export type ListedModelProvider = "openrouter" | "fal" | "google" | "chatgpt-browser" | "gemini-browser";
+export type ListedModelProvider = "openrouter" | "fal" | "google" | "chatgpt-browser" | "gemini-browser" | "google-workspace";
 export type SavedCustomModel = { value: string; name: string; capabilities?: Capability[] };
 
 export type ListedPictureCapabilities = {
@@ -197,6 +198,7 @@ function listedCapabilities(
 function modelEntryProvider(kind: ListedModelKind, id: string): ListedModelProvider {
   if (id === browserImageModel) return "chatgpt-browser";
   if (id === geminiImageModel || id === geminiVideoModel) return "gemini-browser";
+  if (workspaceMediaName(id)) return "google-workspace";
   if (kind === "3d") return "fal";
   return modelProvider(id);
 }
@@ -225,7 +227,7 @@ export function listCloudAndBrowserModels(input: {
   hiddenModels?: unknown;
   curatedCatalogs?: Partial<Record<ListedModelKind, CatalogModel[]>>;
   googleCatalog?: { id: string; name: string; category: string }[];
-  browserSupport: { chatgpt: boolean; gemini: boolean };
+  browserSupport: { chatgpt: boolean; gemini: boolean; workspace?: boolean; flow?: boolean };
   sdStatus?: SdStatus | null;
 }) {
   const hidden = new Set(Array.isArray(input.hiddenModels) ? input.hiddenModels.filter((value): value is string => typeof value === "string") : []);
@@ -248,7 +250,9 @@ export function listCloudAndBrowserModels(input: {
     const key = `${kind}:${id}`;
     if (isBrowserModel(id)) {
       if (browserMap.has(key)) return;
-      const available = id === browserImageModel ? input.browserSupport.chatgpt : input.browserSupport.gemini;
+      const available = id === browserImageModel ? input.browserSupport.chatgpt
+        : id === googleFlowModel ? !!input.browserSupport.flow
+        : workspaceMediaName(id) ? !!input.browserSupport.workspace : input.browserSupport.gemini;
       browserMap.set(key, {
         id,
         name,
@@ -278,6 +282,9 @@ export function listCloudAndBrowserModels(input: {
     ["picture", browserImageModel, "ChatGPT · Create image", input.browserSupport.chatgpt],
     ["picture", geminiImageModel, "Gemini · Create image", input.browserSupport.gemini],
     ["video", geminiVideoModel, "Gemini · Create video", input.browserSupport.gemini],
+    ["picture", googlePicsModel, "Google Pics", input.browserSupport.workspace],
+    ["video", googleVidsModel, "Google Vids", input.browserSupport.workspace],
+    ["video", googleFlowModel, "Google Flow", input.browserSupport.flow],
   ] as const) {
     const key = `${kind}:${id}`;
     const saved = customByValue.get(key);

@@ -26,6 +26,7 @@ import { StabilityIcon } from "@/components/stability-icon";
 import { OllamaIcon } from "@/components/ollama-icon";
 import falIcon from "./provider-icons/fal.png";
 import { GeminiIcon } from "@/components/gemini-icon";
+import { googleFlowModel, workspaceMediaName } from "@/lib/workspace-media";
 import googleAiIcon from "./provider-icons/google-ai.png";
 import openRouterIcon from "./provider-icons/openrouter.png";
 import { Button } from "@/components/ui/button";
@@ -107,8 +108,9 @@ function ModelProviderIcon({ value, provider }: { value: string; provider: Group
       <AgentIcon id="codex" className="size-3 shrink-0 grayscale" />
     </span>;
   }
-  if (model === geminiImageModel || model === geminiVideoModel || model === geminiProvider) {
-    return <span role="img" aria-label={geminiProvider} title={geminiProvider} className="shrink-0">
+  const workspace = workspaceMediaName(model);
+  if (model === geminiImageModel || model === geminiVideoModel || model === geminiProvider || workspace) {
+    return <span role="img" aria-label={workspace ?? geminiProvider} title={workspace ?? geminiProvider} className="shrink-0">
       <GeminiIcon className="size-3 shrink-0" />
     </span>;
   }
@@ -448,6 +450,8 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
         browserImageModel,
         geminiAvailable,
         geminiModel,
+        workspaceAvailable: !!desktopAgents()?.browserWorkspaceMedia,
+        flowAvailable: !!desktopAgents()?.browserFlow,
         selectedProviderId: addProvider,
       })
     : {
@@ -461,7 +465,8 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
         selectedGemini: false,
       };
   const needsDesktopRestart = !!selectedAgent && selectedAgent.models === null;
-  const resolvedModelId = modelId ?? (selectedBrowser ? browserImageModel : selectedGemini ? geminiModel : "");
+  const workspaceModel = selectedProvider && workspaceMediaName(selectedProvider.id) ? selectedProvider.id : "";
+  const resolvedModelId = modelId ?? (selectedBrowser ? browserImageModel : selectedGemini ? geminiModel : workspaceModel);
   const modelToAdd = availableOptions.find((model) => model.id === resolvedModelId);
   const loadingModels = (selectedGoogle && googleStatus === "loading")
     || (selectedDefault && !hiddenOptions.length && catalogStatus === "loading");
@@ -658,6 +663,9 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
               </Field>
             </FieldGroup> : <p role="status" className="text-xs text-muted-foreground">All available models have been added.</p>}
             {needsDesktopRestart && <p role="status" className="text-xs text-muted-foreground">Restart Lomra to load the agent’s models.</p>}
+            {workspaceModel && <p className="text-xs text-muted-foreground">{workspaceModel === googleFlowModel
+              ? "Generate in the Flow window. From Storyboard Takes, Lomra supplies the shot’s starting frame and imports your downloaded clip."
+              : "Generate from a text prompt in the Google window. Lomra imports the file when you export it."}</p>}
             <DialogFooter className="flex-row justify-end">
               <Button type="button" variant="ghost" size="sm" disabled={settingsSaving} onClick={() => setAddingGroup(null)}>Cancel</Button>
               <Button type="submit" size="sm" disabled={disabled || settingsSaving || !modelToAdd}>{settingsSaving ? "Adding…" : "Add model"}</Button>

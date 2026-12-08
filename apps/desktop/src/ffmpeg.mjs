@@ -134,6 +134,24 @@ export function createFfmpeg({ dir, platform = process.platform, arch = process.
       rmSync(engineRoot, { recursive: true, force: true });
       return true;
     },
+    cropVids(file, out, callerSignal) {
+      const controller = new AbortController();
+      const signal = AbortSignal.any([callerSignal, controller.signal]);
+      const key = Symbol('Google Vids crop');
+      runs.set(key, controller);
+      const task = queue.then(async () => {
+        signal.throwIfAborted();
+        if (!build || !existsSync(exe)) throw new Error('Download the video tool first.');
+        // In Vids exports the visible mark sits near the right edge, inset from the bottom.
+        const filter = '[0:v:0]split[crop][size];[crop]crop=trunc(iw*7/16)*2:trunc(ih*7/16)*2:0:(ih-oh)/2[roi];[roi][size]scale=rw:rh,setsar=1,format=yuv420p[v]';
+        const { code } = await run(['-hide_banner', '-nostdin', ...mediaInputArgs(file), '-filter_complex', filter,
+          '-map', '[v]', '-map', '0:a?', '-c:v', 'libopenh264', '-b:v', '8M', '-c:a', 'copy', '-movflags', '+faststart', out], { signal });
+        signal.throwIfAborted();
+        if (code !== 0 || !existsSync(out)) throw new Error('Could not crop the Google Vids clip.');
+      });
+      queue = task.catch(() => {});
+      return task.finally(() => { runs.delete(key); });
+    },
     /**
      * Renders the clips, optional audio and captions into one MP4. Only one job runs at a time.
      */

@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('lomra', {
     browserImage: (id, input) => ipcRenderer.invoke('agent:browserImage', id, input),
     browserSignInGemini: () => ipcRenderer.invoke('agent:browserSignInGemini'),
     browserGemini: (id, input) => ipcRenderer.invoke('agent:browserGemini', id, input),
+    browserWorkspaceMedia: (id, input) => ipcRenderer.invoke('agent:browserWorkspaceMedia', id, input),
+    browserFlow: (id, input) => ipcRenderer.invoke('agent:browserWorkspaceMedia', id, { ...input, kind: 'flow' }),
     cancelBrowserImage: (id) => ipcRenderer.send('agent:browserImage-cancel', id),
     limits: (id) => ipcRenderer.invoke('agent:limits', id),
     stats: (id) => ipcRenderer.invoke('agent:stats', id),

@@ -1,4 +1,5 @@
 import type { DesktopAgentApi, DesktopSdApi, DesktopVideoApi } from "@/lib/desktop";
+import { googleFlowModel, googlePicsModel } from "@/lib/workspace-media";
 import {
   browserImageModel,
   geminiImageModel,
@@ -132,13 +133,15 @@ export async function preflightStoryboardVideo({
       blockers.push({ message: "Select a video model in the prompt toolbar first." });
     } else if (!videoStartImage(videoModel)) {
       blockers.push({
-        message: "This video model cannot start from a picture. Choose Gemini Omni, Gemini Create video or an OpenRouter video model.",
+        message: "This video model cannot start from a picture. Choose Google Flow, Gemini Omni, Gemini Create video or an OpenRouter video model.",
       });
     } else {
       if (videoModel === geminiVideoModel) {
         if (!desktopAgents?.browserGemini) {
           blockers.push({ message: "Gemini video generation requires an up-to-date Lomra desktop app." });
         }
+      } else if (videoModel === googleFlowModel) {
+        if (!desktopAgents?.browserFlow) blockers.push({ message: "Google Flow requires an up-to-date Lomra desktop app." });
       } else if (modelProvider(videoModel) === "openrouter") {
         if (!keys?.openrouter?.trim()) {
           blockers.push({ message: "Enter your OpenRouter API key in Settings to generate video clips." });
@@ -222,6 +225,10 @@ export async function preflightStoryboardVideo({
       } else if (pictureModel === geminiImageModel) {
         if (!desktopAgents?.browserGemini) {
           blockers.push({ message: "Gemini generation requires an up-to-date Lomra desktop app." });
+        }
+      } else if (pictureModel === googlePicsModel) {
+        if (!desktopAgents?.browserWorkspaceMedia) {
+          blockers.push({ message: "Google Pics requires an up-to-date Lomra desktop app." });
         }
       } else if (modelProvider(pictureModel) === "openrouter") {
         if (!keys?.openrouter?.trim()) {
