@@ -26,10 +26,13 @@ export function workerError(output) {
 /** Validates renderer input for a local background removal or upscale run. */
 export function pictureAiInput(input, models = pictureAiModels) {
   if (!input || typeof input !== 'object') throw new Error('Invalid picture request.');
-  const { operation, scale } = input;
+  const { operation, scale, threads } = input;
   if (operation !== 'remove-background' && operation !== 'upscale') throw new Error('Unknown picture operation.');
   if (operation === 'upscale' && scale !== 2 && scale !== 4) throw new Error('Scale must be 2 or 4.');
   if (operation === 'remove-background' && scale !== undefined) throw new Error('Scale applies only to upscaling.');
+  if (threads !== undefined && (!Number.isInteger(threads) || threads < 1 || threads > 32)) {
+    throw new Error('Choose between 1 and 32 CPU threads.');
+  }
   const model = models.find((item) => item.operation === operation);
   if (!model) throw new Error('Unknown picture operation.');
   const image = picture(input.image, ['png', 'jpeg', 'webp'], 'Select one PNG, JPEG or WebP picture of up to 20 MB.');
@@ -41,7 +44,7 @@ export function pictureAiInput(input, models = pictureAiModels) {
       ? `The upscaled picture (${outW}×${outH}) exceeds the ${maxOutputSide} px or 36 megapixel limit. Try ${scale === 4 ? '2× or ' : ''}a smaller picture.`
       : 'Picture exceeds the 8192 px or 36 megapixel limit for local processing.');
   }
-  return { operation, scale, model, image };
+  return { operation, scale, model, image, threads };
 }
 
 /**
@@ -79,7 +82,7 @@ export function createPictureAi({
   const runs = new Map();
   let queue = Promise.resolve();
 
-  async function execute(runId, { operation, scale, model, image }, controller, onProgress) {
+  async function execute(runId, { operation, scale, model, image, threads }, controller, onProgress) {
     controller.signal.throwIfAborted();
     const clear = (folder, maxRetries = 0) => { try { rmSync(folder, { recursive: true, force: true, maxRetries }); } catch { /* still in use */ } };
     clear(outDir);
@@ -91,6 +94,10 @@ export function createPictureAi({
       writeFileSync(inFile, image.bytes);
       let output = '';
       const args = [workerPath, operation, modelFile(model), inFile, outFile, ...(scale ? [String(scale)] : [])];
+      if (threads !== undefined) {
+        if (!scale) args.push('');
+        args.push(String(threads));
+      }
       const code = await new Promise((resolve, reject) => {
         const proc = spawnProcess(execPath, args, {
           env: { ...agentEnv(env), ELECTRON_RUN_AS_NODE: '1' },

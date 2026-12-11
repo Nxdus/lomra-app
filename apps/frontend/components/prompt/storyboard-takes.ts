@@ -1,4 +1,4 @@
-import { generate, isBrowserModel, videoStartImage, type GeneratedFile, type Generation } from "./generation";
+import { generate, isBrowserModel, isLocalVideoModel, videoStartImage, type GeneratedFile, type Generation } from "./generation";
 import { maxShotTakes, type PendingShotTake, type Shot, type ShotTake, type ShotTakeSource } from "./storyboard-data";
 
 export function shotTakeSource(shot: Shot): ShotTakeSource {
@@ -93,6 +93,7 @@ export async function generateShotTake({
     const task: Generation = {
       id: crypto.randomUUID(), category: "video", model, status: "Waiting", prompt: source.prompt,
       aspectRatio, startImage: true, requestId: job?.requestId,
+      ...(isLocalVideoModel(model) ? { duration: shot.seconds } : {}),
     };
     submitted = isBrowserModel(model);
     files = await generate(task, async (provider, options) => {

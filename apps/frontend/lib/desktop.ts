@@ -1,5 +1,6 @@
 import type { SdSettings, SdUsed } from "./sd-settings";
 import type { Local3dSettings } from "./local3d-settings";
+import type { LocalOptions } from "./local-model-options";
 
 export type AgentStats = { days: number; sessions: number; prompts: number; tokens: number; cost: number };
 export type AgentInfo = { id: string; label: string; available: boolean };
@@ -201,7 +202,7 @@ export type DesktopPictureAiApi = {
   download(id: string): Promise<boolean>;
   cancelDownload(id?: string): Promise<void>;
   remove(id: string): Promise<boolean>;
-  run(runId: string, input: { operation: "remove-background" | "upscale"; image: string; scale?: 2 | 4 }): Promise<{ image: string; model: string } | { error: string }>;
+  run(runId: string, input: { operation: "remove-background" | "upscale"; image: string; scale?: 2 | 4; threads?: number }): Promise<{ image: string; model: string } | { error: string }>;
   cancel(runId: string): void;
   onProgress(callback: (event: { runId: string; stage: string; done?: number; total?: number }) => void): () => void;
 };
@@ -238,6 +239,49 @@ export type DesktopVideoApi = {
   cancel(runId: string): void;
   onProgress(callback: (event: { runId: string; seconds: number; total: number }) => void): () => void;
 };
+
+export type LocalVideoModel = {
+  id: string;
+  name: string;
+  kind: "wan" | "ltx" | "framepack";
+  text: boolean;
+  image: boolean;
+  supported: boolean;
+  installed: boolean;
+  busy: boolean;
+  bytes: number;
+  partial: number;
+  started: boolean;
+  missingBytes: number;
+  setupBytes: number;
+  defaults?: { fps: number; steps: number };
+};
+
+export type LocalVideoStatus = {
+  availableRam?: number;
+  models: LocalVideoModel[];
+  downloading: { id: string; received: number; total: number; settingUp: boolean } | null;
+  queued: string[];
+  error: string | null;
+};
+
+export type LocalVideoRepo = { id: string; task?: "text-to-video" | "image-to-video"; modelIds: string[] };
+
+export type DesktopLocalVideoApi = {
+  status(): Promise<LocalVideoStatus>;
+  search(query: string): Promise<{ result: LocalVideoRepo[] } | { error: string }>;
+  install(id: string): Promise<boolean>;
+  cancelInstall(id: string): Promise<void>;
+  remove(id: string): Promise<boolean>;
+  generate(runId: string, input: { model: string; prompt: string; aspectRatio?: string; image?: string; duration?: number; ramAssist?: boolean; options?: LocalOptions<"video"> }): Promise<{ video: string }>;
+  cancel(runId: string): void;
+  onProgress(callback: (progress: { runId: string; step: number; total: number; waiting?: number; retrying?: boolean }) => void): () => void;
+};
+
+export function desktopLocalVideo(): DesktopLocalVideoApi | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { lomra?: { localVideo?: DesktopLocalVideoApi } }).lomra?.localVideo;
+}
 
 export function desktopVideo(): DesktopVideoApi | undefined {
   return (window as unknown as { lomra?: { video?: DesktopVideoApi } }).lomra?.video;

@@ -1,23 +1,24 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { DownloadIcon, ExternalLinkIcon, LoaderCircleIcon, PauseIcon, PlayIcon, PowerOffIcon, RefreshCwIcon, SaveIcon, SlidersHorizontalIcon, Trash2Icon, XIcon } from "lucide-react";
-import { Tip } from "@/components/tip";
+import { DownloadIcon, ExternalLinkIcon, LoaderCircleIcon, PauseIcon, PowerOffIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { LocalModelRow } from "@/components/local-model-row";
-import { OllamaIcon } from "@/components/ollama-icon";
+import { LocalModelNumberOptions } from "@/components/local-model-options";
+import { LocalModelHeading } from "@/components/local-model-heading";
+import { LocalModelSearchInput } from "@/components/local-model-search-input";
 import { ConfirmDelete } from "@/components/confirm-delete";
+import { Tip } from "@/components/tip";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { DownloadDialog } from "@/components/ui/download-dialog";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Field } from "@/components/ui/field";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { useOllama } from "@/hooks/use-ollama";
 import { useOllamaLibrary, useOllamaModelDetails } from "@/hooks/use-ollama-library";
-import { defaultOllamaUrl } from "@/lib/ollama-url";
 
 // Free models that can call tools, which Lomra needs to turn a chat into generations.
 export const recommendedLocalModels = [
@@ -64,21 +65,27 @@ function LibraryModelOption({ id }: { id: string }) {
 }
 
 export function OllamaSettings() {
-  const { running, models, pull, canStart, installMethod, installing, installCli, canUninstall, uninstalling, uninstallCli, starting, start, refresh, install, cancel, remove, url, remote, setServer } = useOllama();
-  const [editing, setEditing] = useState(false);
+  const { running, models, pull, canStart, installMethod, installing, installCli, canUninstall, uninstalling, uninstallCli, starting, start, refresh, install, cancel, remove, url, remote } = useOllama();
   const [confirmingInstall, setConfirmingInstall] = useState(false);
   const showInstallConfirmation = confirmingInstall && running === false && !canStart && installMethod === "winget";
   const [confirmingUninstall, setConfirmingUninstall] = useState(false);
-  const [addressDraft, setAddressDraft] = useState<string | null>(null);
-  const [savingAddress, setSavingAddress] = useState(false);
-  const address = addressDraft ?? (url === defaultOllamaUrl ? "" : url);
   const [confirmingModel, setConfirmingModel] = useState<{ id: string; custom?: boolean } | null>(null);
   const [failedPull, setFailedPull] = useState<{ id: string; custom?: boolean; error: string } | null>(null);
   const [custom, setCustom] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
   // The suggestions are as wide as the whole search bar, not just its text field.
-  const searchBar = useRef<HTMLFormElement>(null);
+  const searchBar = useRef<HTMLDivElement>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const busy = !!pull;
+
+  function chooseModel(value: string) {
+    const id = value.trim();
+    if (!id || busy) return;
+    setSearchOpen(false);
+    setCustom(id);
+    setConfirmingModel({ id, custom: true });
+  }
 
   function download(model: { id: string; custom?: boolean }) {
     setFailedPull(null);
@@ -114,26 +121,24 @@ export function OllamaSettings() {
     toast.add({ title: "Ollama uninstalled", type: "success" });
   }
 
-  async function saveAddress() {
-    setSavingAddress(true);
-    try {
-      await setServer(address);
-      setFailedPull(null);
-      setAddressDraft(null);
-      setEditing(false);
-      toast.add({ title: address.trim() ? "Ollama server saved" : "Using Ollama on this computer", type: "success" });
-    } catch (error) {
-      toast.add({ title: error instanceof Error ? error.message : "Could not save the address", type: "error" });
-    } finally { setSavingAddress(false); }
+  async function checkOllama() {
+    if (remote) await refresh();
+    else await start();
   }
 
-  const status = running === null ? "Checking…" : running ? "Running"
+  const connectedStatus = pull ? "Downloading"
+    : models.some(({ tools }) => tools) ? "Ready"
+    : models.length ? "No chat-ready models" : "No models installed";
+  const status = running === null ? "Checking…"
+    : installing ? "Setting up" : uninstalling ? "Uninstalling…" : starting ? "Checking…"
+    : running ? connectedStatus
     : canStart ? "Not running" : installMethod ? "Not installed" : remote ? "Can’t reach server" : "Not running";
   const library = useOllamaLibrary();
   const suggestions = library.filter((id) => !models.some((item) => sameModel(item.id, id)));
-  const recommended = recommendedLocalModels.filter((model) => !models.some((item) => sameModel(item.id, model.id)) && model.id !== pull?.model);
+  const recommended = recommendedLocalModels.filter(({ id }) => !models.some((item) => sameModel(item.id, id))
+    && !(pull && sameModel(pull.model, id)) && !(failedPull && sameModel(failedPull.id, id)));
 
-  return <section aria-labelledby="ollama-heading" className="flex flex-col gap-4">
+  return <section aria-labelledby="ollama-heading" className="flex flex-col gap-3">
     <ConfirmDelete open={!!removing} onOpenChange={(open) => { if (!open) setRemoving(null); }} title="Remove local model?" actionLabel="Remove"
       description={`“${removing}” will be deleted from this computer. You can download it again later.`}
       onConfirm={async () => { if (removing) await remove(removing); }} />
@@ -143,56 +148,57 @@ export function OllamaSettings() {
       description={models.length ? `Ollama and your ${models.length === 1 ? "downloaded model" : `${models.length} downloaded models`}${models.some((model) => model.size > 0) ? ` (${localModelSize(models.reduce((sum, model) => sum + model.size, 0))})` : ""} will be deleted from this computer. You can install them again later.` : "Ollama will be stopped and removed from this computer."} onConfirm={uninstallOllama} />
     {confirmingModel && <OllamaDownload model={confirmingModel.id} onClose={() => setConfirmingModel(null)}
       onDownload={async () => download(confirmingModel)} />}
+    {showInstallConfirmation && <DownloadDialog title="Download Ollama?"
+      description="Size unavailable. Lomra installs Ollama with the Windows package manager. Windows may ask for permission."
+      onClose={() => setConfirmingInstall(false)} onDownload={async () => installOllama()} />}
 
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <OllamaIcon className="size-5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <h2 id="ollama-heading" className="text-sm font-semibold">Ollama</h2>
-            <p className="text-xs text-muted-foreground">Local chat models</p>
-          </div>
-          <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${running ? "bg-primary" : "bg-muted-foreground/40"}`} />
-            <span>{status}</span>
-            {remote && <span className="min-w-0 truncate" title={url}>· {url}</span>}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {running === false && (canStart
-            ? <Tip label={starting ? "Starting…" : "Start Ollama"}><Button type="button" size="icon-sm" disabled={starting} aria-label={starting ? "Starting Ollama" : "Start Ollama"} onClick={() => void start().then((started) => { if (!started) toast.add({ title: "Ollama did not start. Try opening it yourself.", type: "error" }); })}>
-              {starting ? <LoaderCircleIcon aria-hidden="true" className="motion-safe:animate-spin" /> : <PlayIcon aria-hidden="true" />}
-            </Button></Tip>
-            : installMethod
-              ? <Tip label={installing ? "Installing…" : installMethod === "winget" ? "Install Ollama" : "Download Ollama"}><Button type="button" variant="ghost" size="icon-sm" disabled={installing} aria-label={installing ? "Installing Ollama" : installMethod === "winget" ? "Install Ollama" : "Download Ollama"} aria-expanded={installMethod === "winget" ? showInstallConfirmation : undefined} onClick={() => installMethod === "winget" ? setConfirmingInstall(true) : installOllama()}>
-                {installing ? <LoaderCircleIcon aria-hidden="true" className="motion-safe:animate-spin" /> : installMethod === "winget" ? <DownloadIcon aria-hidden="true" /> : <ExternalLinkIcon aria-hidden="true" />}
-              </Button></Tip>
-              : <Tip label="Check again"><Button type="button" variant="outline" size="icon-sm" aria-label="Check again" onClick={() => void refresh()}><RefreshCwIcon aria-hidden="true" /></Button></Tip>)}
-          {canUninstall && <Tip label={uninstalling ? "Uninstalling…" : "Uninstall Ollama"}><Button type="button" variant="ghost" size="icon-sm" aria-label="Uninstall Ollama" disabled={busy || uninstalling || starting} onClick={() => setConfirmingUninstall(true)}>
-            {uninstalling ? <LoaderCircleIcon aria-hidden="true" className="motion-safe:animate-spin" /> : <PowerOffIcon aria-hidden="true" />}
-          </Button></Tip>}
-          <Tip label="Change server"><Button type="button" variant="ghost" size="icon-sm" aria-label="Change Ollama server" aria-pressed={editing} disabled={busy} onClick={() => setEditing((value) => !value)}><SlidersHorizontalIcon aria-hidden="true" /></Button></Tip>
-        </div>
-      </div>
-      {showInstallConfirmation && <DownloadDialog title="Download Ollama?"
-        description="Size unavailable. Lomra installs Ollama with the Windows package manager. Windows may ask for permission."
-        onClose={() => setConfirmingInstall(false)} onDownload={async () => installOllama()} />}
-      {(installing || uninstalling) && <div className="flex flex-col gap-1.5">
-        <Progress value={null} aria-label={uninstalling ? "Uninstalling Ollama" : "Installing Ollama"} />
-        <p className="text-xs text-muted-foreground">{uninstalling ? "Uninstalling Ollama…" : "Installing Ollama. This can take a few minutes, and you can keep using Lomra."}</p>
+    <div className="flex items-start justify-between gap-2">
+      <LocalModelHeading id="ollama-heading" title="Language models" description={remote ? `Ollama server · ${url}` : "Run chat models with Ollama."} status={status} />
+      {(running === false || canUninstall) && <div className="flex shrink-0 items-center gap-1.5">
+        {running === false && <Tip label="Check again">
+          <Button type="button" variant="outline" size="icon" aria-label={starting ? "Checking Ollama" : "Check again"} disabled={installing || uninstalling || starting}
+            onClick={() => void checkOllama().catch(() => toast.add({ title: "Could not reach Ollama. Try again.", type: "error" }))}>
+            {starting ? <LoaderCircleIcon aria-hidden="true" className="motion-safe:animate-spin" /> : <RefreshCwIcon aria-hidden="true" />}
+          </Button>
+        </Tip>}
+        {canUninstall && <Tip label="Uninstall Ollama">
+          <Button type="button" variant="outline" size="icon" aria-label="Uninstall Ollama" disabled={busy || uninstalling || starting} onClick={() => setConfirmingUninstall(true)}>
+            <PowerOffIcon aria-hidden="true" />
+          </Button>
+        </Tip>}
       </div>}
-      {editing && <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void saveAddress(); }}>
-        <InputGroup className="h-10 rounded-lg">
-          <InputGroupInput id="ollama-address" aria-label="Ollama server address" value={address} onChange={(event) => setAddressDraft(event.target.value)}
-            placeholder={`This computer (${defaultOllamaUrl})`} autoComplete="off" spellCheck={false} maxLength={200} disabled={savingAddress} />
-        </InputGroup>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={savingAddress || addressDraft === null}><SaveIcon aria-hidden="true" data-icon="inline-start" />{savingAddress ? "Saving…" : "Save"}</Button>
-        </div>
-      </form>}
     </div>
+    {running === false && installMethod && <Button type="button" size="sm" className="self-start" disabled={installing || starting}
+      onClick={() => installMethod === "winget" ? setConfirmingInstall(true) : installOllama()}>
+      {installMethod === "winget" ? <DownloadIcon aria-hidden="true" /> : <ExternalLinkIcon aria-hidden="true" />}
+      {installMethod === "winget" ? "Install Ollama" : "Download Ollama"}
+    </Button>}
+    {(installing || uninstalling) && <div className="flex flex-col gap-1.5">
+      <Progress value={null} aria-label={uninstalling ? "Uninstalling Ollama" : "Installing Ollama"} />
+      <p className="text-xs text-muted-foreground">{uninstalling ? "Uninstalling Ollama…" : "Installing Ollama. This can take a few minutes, and you can keep using Lomra."}</p>
+    </div>}
 
-    {(pull || failedPull) && <ul aria-label="Model download">
+    {running && <Field ref={searchBar} onKeyDownCapture={(event) => {
+      const input = searchInput.current;
+      if (event.key !== "Enter" || event.nativeEvent.isComposing || !input || event.target !== input || input.getAttribute("aria-activedescendant")) return;
+      event.preventDefault();
+      chooseModel(custom);
+    }}>
+      <Combobox items={suggestions} value={null} inputValue={custom} open={searchOpen} onOpenChange={setSearchOpen}
+        onInputValueChange={(value, { reason }) => { if (reason === "input-change") setCustom(value); }}
+        onValueChange={(value) => { if (typeof value === "string") chooseModel(value); }} disabled={busy}>
+        <LocalModelSearchInput input={searchInput} query={custom} label="Ollama library search"
+          placeholder="Search or enter a model name" maxLength={128} disabled={busy}
+          onClear={() => { setCustom(""); setSearchOpen(false); }} />
+        <ComboboxContent anchor={searchBar}>
+          <ComboboxEmpty>Not in the list. Press Enter to try this name.</ComboboxEmpty>
+          <ComboboxList className="space-y-0.5">{(item: string) => <LibraryModelOption key={item} id={item} />}</ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </Field>}
+
+    {running === null ? <div role="status" aria-label="Checking Ollama" aria-busy="true" className="flex flex-col gap-2"><Skeleton className="h-3 w-1/2" /><Skeleton className="h-3 w-1/3" /></div>
+    : <ul aria-label="Language model catalog" className="flex flex-col gap-1">
       {pull && <li className="pb-2">
         <LocalModelRow name={pull.model} size={pull.percent === null ? "" : `${pull.percent}%`}
           description={pull.total > 0 ? `${localModelSize(pull.completed)} of ${localModelSize(pull.total)}` : ""}
@@ -206,49 +212,27 @@ export function OllamaSettings() {
       </li>}
       {failedPull && <li>
         <LocalModelRow name={failedPull.id} size="" description="" status="Download failed"
-          action={{ label: "Retry download", icon: <RefreshCwIcon aria-hidden="true" />, disabled: busy || !running, onClick: () => setConfirmingModel(failedPull) }} />
+          action={{ label: "Retry download", iconOnly: true, icon: <RefreshCwIcon aria-hidden="true" />, disabled: busy || !running, onClick: () => setConfirmingModel(failedPull) }} />
         <Alert variant="destructive"><AlertDescription>{failedPull.error}</AlertDescription></Alert>
       </li>}
+      {running && models.filter(({ id }) => !pull || !sameModel(id, pull.model)).map((model) => <li key={model.id}>
+        <LocalModelRow name={recommendedLocalModels.find(({ id }) => sameModel(id, model.id))?.name ?? model.id}
+          size={model.size > 0 ? localModelSize(model.size) : ""}
+          status="Installed"
+          description={[model.tools ? "Tools" : "Tools required for chat", model.vision && "Vision"].filter(Boolean).join(" · ")}
+          action={{ label: "Remove", destructive: true, icon: <Trash2Icon aria-hidden="true" />, disabled: busy, onClick: () => setRemoving(model.id) }}
+          settings={<LocalModelNumberOptions kind="ollama" model={model.id} fields={[
+            { name: "temperature", label: "Temperature" },
+            { name: "top_p", label: "Top P" },
+            { name: "max_tokens", label: "Max output tokens" },
+            { name: "seed", label: "Seed", defaultValue: "Random" },
+          ]} description="Applies to Lomra chat and routing. Empty fields use Ollama defaults." />} />
+      </li>)}
+      {recommended.map((model) => <li key={model.id}>
+        <LocalModelRow name={model.name} description={model.note} size={model.size}
+          action={{ label: "Download", iconOnly: true, icon: <DownloadIcon aria-hidden="true" />, disabled: busy || !running, onClick: () => setConfirmingModel({ id: model.id }) }} />
+      </li>)}
     </ul>}
 
-    {running === null ? <div role="status" aria-label="Checking Ollama" aria-busy="true" className="flex flex-col gap-2"><Skeleton className="h-3 w-1/2" /><Skeleton className="h-3 w-1/3" /></div>
-    : running && <>
-      <section aria-label="Installed models" className="flex flex-col gap-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Installed</h3>
-        <ul className="divide-y">
-          {models.map((model) => <li key={model.id}>
-            <LocalModelRow name={model.id} size={model.size > 0 ? localModelSize(model.size) : ""}
-              description={[model.tools ? "Tools" : "No tools · can’t be used in chat", model.vision && "Vision"].filter(Boolean).join(" · ")}
-              action={{ label: "Remove", icon: <Trash2Icon aria-hidden="true" />, disabled: busy, onClick: () => setRemoving(model.id) }} />
-          </li>)}
-          {!models.length && <li className="text-xs text-muted-foreground">No models installed yet.</li>}
-        </ul>
-      </section>
-
-      <section aria-label="Download a model" className="flex flex-col gap-3">
-        {recommended.length > 0 && <div className="flex flex-col gap-1.5">
-          <h3 className="text-xs font-medium text-muted-foreground">Recommended</h3>
-          <ul className="divide-y">
-            {recommended.map((model) => <li key={model.id}>
-              <LocalModelRow name={model.name} description={model.note} size={model.size}
-                action={{ label: "Download", icon: <DownloadIcon aria-hidden="true" />, disabled: busy, onClick: () => setConfirmingModel({ id: model.id }) }} />
-            </li>)}
-          </ul>
-        </div>}
-        <form ref={searchBar} onSubmit={(event) => { event.preventDefault(); const name = custom.trim(); if (name && !busy) setConfirmingModel({ id: name, custom: true }); }}>
-          <Combobox items={suggestions} value={null} inputValue={custom} onInputValueChange={setCustom} onValueChange={(value) => { if (typeof value === "string") setCustom(value); }} disabled={busy}>
-            <ComboboxInput className="h-11" showTrigger={false} placeholder="Search or enter an Ollama model" aria-label="Ollama model to download" autoComplete="off" spellCheck={false} maxLength={128} disabled={busy}>
-              <InputGroupAddon align="inline-end">
-                <Tip label="Download model"><InputGroupButton type="submit" size="icon-sm" aria-label="Download model" disabled={busy || !custom.trim()}><DownloadIcon aria-hidden="true" /></InputGroupButton></Tip>
-              </InputGroupAddon>
-            </ComboboxInput>
-            <ComboboxContent anchor={searchBar} side="top">
-              <ComboboxEmpty>Not in the list. Press Enter to try this name.</ComboboxEmpty>
-              <ComboboxList className="space-y-0.5">{(item: string) => <LibraryModelOption key={item} id={item} />}</ComboboxList>
-            </ComboboxContent>
-          </Combobox>
-        </form>
-      </section>
-    </>}
   </section>;
 }

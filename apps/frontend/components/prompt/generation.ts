@@ -1,13 +1,15 @@
 import { processImage, type ImageOperation } from "./image-tools";
 import { animationInput, animationFiles, rigFiles } from "./animation";
-import { localMediaTool, isLocalPictureModel, validMediaToolModel, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
+import { localMediaTool, isLocalPictureModel, pictureAiPrefix, validMediaToolModel, validateMediaTool, type MediaTool, type ToolSource } from "./media-tools";
 export { isLocalPictureModel, pictureAiPrefix } from "./media-tools";
-import { desktopAgents, desktopLocal3d, desktopPictureAi, desktopSd } from "@/lib/desktop";
+import { desktopAgents, desktopLocal3d, desktopLocalVideo, desktopPictureAi, desktopSd } from "@/lib/desktop";
 import { filterLocal3dSettings } from "@/lib/local3d-settings";
 import { loadLocal3dSettings, local3dSettingsOf, rememberLocal3dSeed } from "@/lib/local3d-settings-store";
 import { filterSdSettings, incompatibleSdSettings, pictureCapabilities, sdModelUnavailable } from "@/lib/picture-capabilities";
 import type { SdSettings, SdUsed } from "@/lib/sd-settings";
 import { loadSdSettings, rememberSdSeed, sdSettingsOf } from "@/lib/sd-settings-store";
+import { getSetting } from "@/lib/settings";
+import { legacyVideoRamSetting, localOptionsId, type LocalOptions, type LocalVideoOptions } from "@/lib/local-model-options";
 import { restoreRatio, sdPicture } from "./sd-image";
 import type { Provider, ProviderRequest } from "@/components/api-provider";
 import type { CanvasSource } from "@/lib/image-canvas/canvas-harness";
@@ -36,7 +38,8 @@ type RequestProvider = (provider: Provider, options: ProviderRequest) => Promise
 /** Models from Google AI Studio carry this prefix; everything else is routed through OpenRouter. */
 export const modelProvider = (model: string): "google" | "openrouter" => model.startsWith("google-ai/") ? "google" : "openrouter";
 /** Whether a video model can start from a picture. Google's Veo API takes text only; Gemini Omni, Gemini Create video and OpenRouter models take a first frame. */
-export const videoStartImage = (model: string) => !!model && model !== googleVidsModel && (modelProvider(model) !== "google" || model.startsWith("google-ai/gemini-omni-"));
+export const videoStartImage = (model: string) => !!model && model !== googleVidsModel && model !== "local-video/wan-2.1-t2v-1.3b"
+  && (modelProvider(model) !== "google" || model.startsWith("google-ai/gemini-omni-"));
 /** Models installed in Ollama run on this computer and carry this prefix. */
 export const ollamaPrefix = "ollama/";
 export const isOllamaModel = (model: string) => model.startsWith(ollamaPrefix);
@@ -48,6 +51,8 @@ export const isSdModel = (model: string) => model.startsWith(sdPrefix);
 /** Models installed in the desktop app (Hunyuan3D, TripoSR) make 3D models from one picture on this computer and carry this prefix. */
 export const local3dPrefix = "local3d/";
 export const isLocal3dModel = (model: string) => model.startsWith(local3dPrefix);
+export const localVideoPrefix = "local-video/";
+export const isLocalVideoModel = (model: string) => model.startsWith(localVideoPrefix);
 /** Local pictures and local 3D take turns on the graphics card; `ahead` is only set on progress about that. */
 const waitingStatus = (ahead?: number) => ahead === undefined ? undefined : ahead > 0 ? `Queued · GPU queue · ${ahead} ahead` : "Generating · Locally";
 export const browserImageModel = "chatgpt-browser/create-image";
@@ -165,6 +170,36 @@ export async function generate(
   sources: ToolSource[] = [],
 ): Promise<GeneratedFile[]> {
   signal.throwIfAborted();
+  if (isLocalVideoModel(task.model)) {
+    const bridge = desktopLocalVideo();
+    if (!bridge) throw new Error("Local video requires the Lomra desktop app.");
+    if (task.category !== "video" || task.mediaTool || task.requestId) throw new Error("Choose a new local video run.");
+    if ((images.length || task.startImage) && !videoStartImage(task.model)) throw new Error("Deselect the picture or choose a video model that supports a first frame.");
+    if (images.length > 1 || (task.startImage && !images[0])) throw new Error("Select one picture for the first frame.");
+    const image = images[0] ? (await sdPicture(images[0], signal)).url : undefined;
+    const model = task.model.slice(localVideoPrefix.length);
+    const [defaultRamAssist, saved] = await Promise.all([
+      getSetting<boolean>(legacyVideoRamSetting),
+      getSetting<LocalVideoOptions>(await localOptionsId("video", model)),
+    ]);
+    const { ramAssist = defaultRamAssist, ...options } = saved ?? {};
+    if (image) update({ startImage: true });
+    signal.throwIfAborted();
+    const stop = () => bridge.cancel(task.id);
+    const unsubscribe = bridge.onProgress(({ runId, step, total, waiting, retrying }) => {
+      if (runId !== task.id || signal.aborted) return;
+      update({ status: waitingStatus(waiting) ?? (retrying ? "Generating · Retrying with less graphics memory" : step === total ? "Generating · Encoding video" : step > 0 ? `Generating · Locally · ${step}/${total}` : "Generating · Loading video model") });
+    });
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      const { video } = await bridge.generate(task.id, { model, prompt: task.prompt, aspectRatio: task.aspectRatio, duration: task.duration, image, ramAssist, options });
+      signal.throwIfAborted();
+      return [{ url: video, name: "Video", kind: "video" }];
+    } finally {
+      unsubscribe();
+      signal.removeEventListener("abort", stop);
+    }
+  }
   if (task.category === "video" && !task.requestId && (task.startImage || images.length) && !videoStartImage(task.model)) {
     throw new Error("Choose a video model that supports a first frame.");
   }
@@ -336,6 +371,8 @@ export async function generate(
       if (!url) throw new Error("Select the source image on the canvas first.");
       const operation = task.mediaTool.name === "remove_background" ? "remove-background" : "upscale";
       const scale = task.mediaTool.name === "upscale_image" ? (task.mediaTool.scale as 2 | 4) : undefined;
+      const options = await getSetting<LocalOptions<"picture">>(await localOptionsId("picture", task.model.slice(pictureAiPrefix.length)));
+      signal.throwIfAborted();
       const label = operation === "remove-background" ? "Generating · Removing background locally" : "Generating · Upscaling locally";
       const abort = () => bridge.cancel(task.id);
       signal.addEventListener("abort", abort, { once: true });
@@ -346,7 +383,10 @@ export async function generate(
       });
       try {
         update({ status: label });
-        const result = await bridge.run(task.id, { operation, image: url, ...(scale ? { scale } : {}) });
+        const result = await bridge.run(task.id, {
+          operation, image: url, ...(scale ? { scale } : {}),
+          ...(options?.threads !== undefined ? { threads: options.threads } : {}),
+        });
         if ("error" in result) throw new Error(result.error);
         signal.throwIfAborted();
         return [{ url: result.image, name: task.mediaTool.name === "remove_background" ? "Background removed" : `Upscaled ${scale}x`, kind: "image" }];

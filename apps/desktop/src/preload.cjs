@@ -72,6 +72,16 @@ contextBridge.exposeInMainWorld('lomra', {
     cancel: (runId) => ipcRenderer.send('video:cancel', runId),
     onProgress: (callback) => subscribe('video:progress', callback),
   },
+  localVideo: {
+    status: () => ipcRenderer.invoke('localVideo:status'),
+    search: (query) => ipcRenderer.invoke('localVideo:search', query),
+    install: (id) => ipcRenderer.invoke('localVideo:install', id),
+    cancelInstall: (id) => ipcRenderer.invoke('localVideo:cancelInstall', id),
+    remove: (id) => ipcRenderer.invoke('localVideo:remove', id),
+    generate: (runId, input) => ipcRenderer.invoke('localVideo:generate', runId, input),
+    cancel: (runId) => ipcRenderer.send('localVideo:cancel', runId),
+    onProgress: (callback) => subscribe('localVideo:progress', callback),
+  },
   local3d: {
     status: () => ipcRenderer.invoke('local3d:status'),
     install: (id) => ipcRenderer.invoke('local3d:install', id),

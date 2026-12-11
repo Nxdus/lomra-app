@@ -35,7 +35,7 @@ const recoveredBytes = 8 * 1024 * 1024;
  * unfinished download (connection lost, aborted, app quit) stays next to it and the next call continues it.
  * `onBytes` receives the bytes gained, including the ones already on disk; it is negative when the download starts over.
  */
-export async function downloadFile(fetchImpl, url, file, { sha256, signal, onBytes, idleTimeout = 60_000, retryDelays = [1_000, 3_000, 8_000, 20_000] }) {
+export async function downloadFile(fetchImpl, url, file, { sha256, signal, onBytes, chunkBytes, idleTimeout = 60_000, retryDelays = [1_000, 3_000, 8_000, 20_000] }) {
   const part = partFile(file, sha256);
   removeParts(file, part);
   const handle = await open(part, existsSync(part) ? 'r+' : 'w+');
@@ -50,24 +50,34 @@ export async function downloadFile(fetchImpl, url, file, { sha256, signal, onByt
     size = 0;
   };
 
-  /** One request. True once the body is complete, false to ask again right away (the part had to be discarded). */
+  /** One request. True once the file is complete, false to request another range. */
   async function request() {
     const idle = new AbortController();
     const timer = setTimeout(() => idle.abort(), idleTimeout);
     try {
       let response;
       // Compression would make byte ranges count something else than the bytes on disk.
-      const headers = { 'accept-encoding': 'identity', ...(size ? { range: `bytes=${size}-` } : {}) };
+      const endByte = chunkBytes ? size + chunkBytes - 1 : '';
+      const headers = { 'accept-encoding': 'identity', ...(size || chunkBytes ? { range: `bytes=${size}-${endByte}` } : {}) };
       try { response = await fetchImpl(url, { headers, signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal }); } catch { throw lost(); }
       const { status } = response;
       if (status === 416 && size) { await startOver(); return false; }
       if (status === 401 || status === 403) throw new Error('This download needs a login, which Lomra does not support.');
       if (status === 408 || status === 425 || status === 429 || status >= 500) throw new TransientError(`The download failed (${status}).`);
-      if (!response.ok || !response.body || (status === 206 && !size)) throw new Error(`The download failed (${status}).`);
+      if (!response.ok || !response.body || (status === 206 && !size && !chunkBytes)) throw new Error(`The download failed (${status}).`);
       let expected = NaN;
+      let fileSize = NaN;
       if (status === 206) {
         const [, start, end, total] = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(response.headers.get('content-range') ?? '') ?? [];
-        if (Number(start) !== size || (total !== '*' && Number(end) !== Number(total) - 1)) { await startOver(); return false; }
+        if (chunkBytes) {
+          fileSize = Number(total);
+          if (Number(start) !== size || !Number.isSafeInteger(fileSize) || Number(end) !== Math.min(endByte, fileSize - 1) || Number(end) < size) {
+            throw new Error('The download server returned an invalid byte range.');
+          }
+        } else if (Number(start) !== size || (total !== '*' && Number(end) !== Number(total) - 1)) {
+          await startOver();
+          return false;
+        }
         expected = Number(end) + 1;
       } else {
         // The server ignored the range and sends the whole file.
@@ -84,7 +94,7 @@ export async function downloadFile(fetchImpl, url, file, { sha256, signal, onByt
         count(chunk.value);
       }
       if (size < expected) throw lost();
-      return true;
+      return !Number.isFinite(fileSize) || size >= fileSize;
     } finally {
       clearTimeout(timer);
       idle.abort(); // Frees the connection when the body was not read to its end.
@@ -107,6 +117,7 @@ export async function downloadFile(fetchImpl, url, file, { sha256, signal, onByt
       const before = size;
       try {
         finished = await request();
+        if (size - before >= recoveredBytes) failures = 0;
       } catch (cause) {
         signal?.throwIfAborted();
         if (!(cause instanceof TransientError)) throw cause;

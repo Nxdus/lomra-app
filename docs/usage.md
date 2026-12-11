@@ -149,7 +149,7 @@ prompt; prompt-driven media tools need a tool-capable chat model.
   the setup in the prompt, generate a local picture again with the same seed
   and settings (without the chat), or make 4 local variations. Select 2 to 4 pictures to compare them
   side by side, or use the slider to compare 2.
-- **Video:** text to video with a supported hosted model.
+- **Video:** download a model under **Settings → Local models → Video models**, then add it under **AI models → Add video model → Local video**. With a local video model selected and no LLM selected, send a prompt directly. For models that support a first frame, select one image on the canvas or use Storyboard Takes and Make video.
 - **3D:** turn one image into a GLB with local Hunyuan3D or TripoSR, or use
   Fal.AI for text-to-3D and supported multiview models.
 - **Signed-in accounts (desktop):** generate images through a signed-in ChatGPT
@@ -199,8 +199,8 @@ logs. Generation calls use the user's provider credits.
 
 ### Local models
 
-**Local models** downloads or removes models for chat, image generation, and
-image-to-3D. Downloads start only after you agree. Image and 3D models queue up
+**Local models** downloads or removes models for chat, images, videos, and 3D.
+Downloads start only after you agree. Image and 3D models queue up
 and can be stopped; an unfinished download can be resumed or deleted later, also
 after a restart.
 
@@ -217,10 +217,11 @@ after a restart.
   portable installs), A1111, Forge, or another model folder. If the scan reaches
   its limit, pick a narrower folder to find more. Use **Locate…** if the file moved or reconnect the drive
   if it was unplugged. **Remove from Lomra** keeps the original file.
+- **Local video** generates silent clips of about 1–5 seconds and works offline after download. Wan 2.1 1.3B generates from text. Wan 2.2 5B and LTX-Video 2B/13B Distilled accept text or a first frame. FramePack 13B requires a first frame. LTX-Video and FramePack download a shared CUDA runtime and require an NVIDIA GPU on Windows or Linux x64. The download dialog shows the model size and any runtime download.
 - **Image-to-3D** (Hunyuan3D 2 Mini, Hunyuan3D 2, TripoSR) requires Windows x64
   and an NVIDIA GPU with at least 6 GB of VRAM.
 
-Local image and 3D runs take turns on the graphics card, and Ollama models loaded
+Local image, video, and 3D runs take turns on the graphics card, and Ollama models loaded
 on this computer are unloaded before each run. A chat sent to Ollama during a run
 is not queued: Ollama loads its model again next to the run.
 

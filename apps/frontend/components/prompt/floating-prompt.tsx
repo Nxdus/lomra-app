@@ -37,7 +37,7 @@ import { toast } from "@/components/ui/toast";
 import { MissingApiKeyError, useApiProviders, type KeyedProvider } from "@/components/api-provider";
 import { ModelSetupDialog } from "@/components/first-run/model-setup-dialog";
 import { multiviewRequirements, resolveMultiview } from "./multiview";
-import { canvasResults, generate, llmProvider as providerOf, type Category, selectedModel, isMultiview, isSdModel, sdPrefix, requiresImage, isLocal3dModel, local3dPrefix, videoStartImage, type ConversationMessage, type GeneratedFile, type Generation, type GenerationTask } from "./generation";
+import { canvasResults, generate, llmProvider as providerOf, type Category, selectedModel, isMultiview, isSdModel, sdPrefix, requiresImage, isLocal3dModel, local3dPrefix, isLocalVideoModel, localVideoPrefix, videoStartImage, type ConversationMessage, type GeneratedFile, type Generation, type GenerationTask } from "./generation";
 import type { CanvasHandle, VisibleImage } from "@/components/image-canvas";
 import type { CanvasHarness } from "@/lib/image-canvas/canvas-harness";
 import { CanvasModelViewer } from "@/components/canvas-model-viewer";
@@ -48,7 +48,7 @@ import { changeSdSettings, loadSdSettings, sdSettingsOf } from "@/lib/sd-setting
 import { canMakeVariationsFromProvenance, canUsePictureSetup, planVariationSlot, resolveSetupFromProvenance, validAspectRatio, variationSeeds } from "@/lib/image-canvas/provenance-setup";
 import { characterNameKey, type Character } from "@/lib/characters";
 import { isRemoteOllama } from "@/lib/ollama-url";
-import { desktopAgents, desktopLocal3d, desktopOllama, desktopPictureAi, desktopSd, desktopVideo, type AgentToolResult, type DesktopVideoApi, type PictureAiModel } from "@/lib/desktop";
+import { desktopAgents, desktopLocal3d, desktopLocalVideo, desktopOllama, desktopPictureAi, desktopSd, desktopVideo, type AgentToolResult, type DesktopVideoApi, type PictureAiModel } from "@/lib/desktop";
 import { swipeDeleteThreshold, useSwipeToDelete } from "@/hooks/use-swipe-to-delete";
 import { agentEfforts, agentLabels, localAgentModel, runAgentChat } from "./agent-chat";
 import { saveAgentLimits } from "./agent-limits";
@@ -515,7 +515,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
       if (imported) setExpanded((current) => current.filter((id) => id !== task.id));
       return summary || `${task.category} generated with ${task.model}: ${task.prompt}`;
     } catch (cause) {
-      const message = signal.aborted ? (cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request aborted. This provider may still finish submitted work and charge for it.") : cause instanceof Error ? cause.message : "Generation failed";
+      const message = signal.aborted ? (isLocalVideoModel(task.model) ? "Generation stopped." : cause instanceof Error && cause.name !== "AbortError" ? cause.message : "Request aborted. This provider may still finish submitted work and charge for it.") : cause instanceof Error ? cause.message : "Generation failed";
       if (signal.aborted) toast.add({ title: message });
       else notifyError(message);
       updateGeneration(task.id, signal.aborted ? { status: "Stopped", error: undefined } : { status: "Failed", error: message });
@@ -821,9 +821,10 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
           if (!response.ok) throw new Error("Catalog unavailable");
           return ((await response.json()) as { models?: CatalogModel[] }).models ?? [];
         }));
-      const [sdInfo, local3dInfo, pictureInfo, customModels, hiddenModels, pictureCatalog, videoCatalog, threeDCatalog, googleCatalog, hasCodex] = await Promise.all([
+      const [sdInfo, local3dInfo, localVideoInfo, pictureInfo, customModels, hiddenModels, pictureCatalog, videoCatalog, threeDCatalog, googleCatalog, hasCodex] = await Promise.all([
         desktopSd()?.status().catch(() => null),
         desktopLocal3d()?.status().catch(() => null),
+        desktopLocalVideo()?.status().catch(() => null),
         desktopPictureAi()?.status().catch(() => null),
         getSetting("custom-models", "custom-models").catch(() => []),
         getSetting<string[]>("hidden-models").catch(() => []),
@@ -874,6 +875,9 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
               id: `${sdPrefix}${id}`, name: modelName, installed, custom, ...(localState ? { localState } : {}), profile: profile.id, capabilities: profile.capabilities,
             })),
           } : null,
+          localVideo: localVideoInfo?.models?.map(({ id, name, installed, supported, text, image }) => ({
+            id: `${localVideoPrefix}${id}`, name, installed, supported, textToVideo: text, firstFrame: image,
+          })) ?? [],
           local3d: local3dInfo ? {
             supported: local3dInfo.supported,
             engine: local3dInfo.engine,
@@ -1082,7 +1086,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         if (!bridge || !storyboard?.shots?.length) throw new Error("Draft storyboard shots before making a video.");
         const preflight = await preflightStoryboardVideo({
           story: storyboard, videoModel, pictureModel, keys, storyImages,
-          desktopVideo: bridge, desktopAgents: desktopAgents(), desktopSd: desktopSd(), storageFile,
+          desktopVideo: bridge, desktopAgents: desktopAgents(), desktopSd: desktopSd(), desktopLocalVideo: desktopLocalVideo(), storageFile,
         });
         if (!preflight.ok) throw new Error(preflight.blockers.map(({ message }) => message).join("\n"));
         if (preflight.toolBytes > 0) throw new Error("Download the video tool (ffmpeg) in Lomra's Make video dialog first.");
@@ -1522,6 +1526,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         desktopVideo: bridge,
         desktopAgents: desktopAgents(),
         desktopSd: desktopSd(),
+        desktopLocalVideo: desktopLocalVideo(),
         storageFile,
       });
     } catch (cause) {
@@ -1803,13 +1808,18 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     if (localEngine) return sendToAgent(localEngine);
     if (!llm) {
       const pics = pictureModel === googlePicsModel;
-      const vids = videoModel === googleVidsModel || videoModel === googleFlowModel;
+      const localVideo = isLocalVideoModel(videoModel);
+      const vids = videoModel === googleVidsModel || videoModel === googleFlowModel || localVideo;
       if (pics && vids) {
-        notifyError("Select one Google media model, or select an LLM to route your prompt.");
+        notifyError("Select one media model, or select an LLM to route your prompt.");
         return;
       }
       if (pics || vids) {
-        if (selection.length) {
+        if (localVideo && (selection.length > 1 || selection.some(({ file }) => canvasFileKind(file) !== "image"))) {
+          notifyError("Select one picture for the first frame, or deselect all items for text-to-video.");
+          return;
+        }
+        if (!localVideo && selection.length) {
           notifyError("Deselect canvas items to generate from a text prompt in Google.");
           return;
         }
@@ -1818,12 +1828,18 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
         const task: Generation = {
           id: crypto.randomUUID(), category: pics ? "picture" : "video", model: pics ? googlePicsModel : videoModel,
           prompt: prompt.trim(), status: "Queued", messageIndex: history.length,
+          ...(localVideo && selection.length ? { startImage: true, canvasInputs: canvasInputNames(selection) } : {}),
         };
         try {
+          if (localVideo) setStatus("Generating · Preparing local video");
+          const content = localVideo && selection.length ? await promptContent("", selection, controller.signal) : "";
+          const images = typeof content === "string" ? [] : content.flatMap((part) => part.type === "image_url" ? [part.image_url.url] : []);
           await submitMessage(controller.signal);
           setGenerations((current) => [...current, task]);
           setExpanded((current) => [...current, task.id]);
-          await runTask(task, controller.signal);
+          await runTask(task, controller.signal, images[0], images);
+        } catch (cause) {
+          if (!controller.signal.aborted) notifyError(cause instanceof Error ? cause.message : "Could not start generation.");
         } finally {
           active.current = null;
           setStatus("");
@@ -1961,7 +1977,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
     updateGeneration(task.id, { error: undefined, status: "Generating · Checking existing job" });
     try {
       // A local edit starts over, so it needs its picture again; hosted jobs only check what was submitted.
-      const needsSelection = (isSdModel(task.model) && task.startImage)
+      const needsSelection = ((isSdModel(task.model) || isLocalVideoModel(task.model)) && task.startImage)
         || (isLocalPictureModel(task.model) && (task.mediaTool?.name === "remove_background" || task.mediaTool?.name === "upscale_image"));
       const pictures = needsSelection ? selection.filter(({ file }) => ["image", "3d"].includes(canvasFileKind(file) ?? "")) : [];
       const content = pictures.length ? await promptContent("", pictures, controller.signal, onModelPreview) : "";
@@ -2090,7 +2106,7 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
             <DialogTitle>Make video?</DialogTitle>
             <DialogDescription>
               {videoPlan.clips > 0
-                ? `Lomra will make ${videoPlan.clips} new clip${videoPlan.clips === 1 ? "" : "s"} with ${videoPlan.model}${videoPlan.pictures > 0 ? ` (after drawing ${videoPlan.pictures} missing shot image${videoPlan.pictures === 1 ? "" : "s"})` : ""}. New clips use your video model's credits or limits.`
+                ? `Lomra will make ${videoPlan.clips} new clip${videoPlan.clips === 1 ? "" : "s"}${isLocalVideoModel(videoPlan.model) ? " locally" : ` with ${videoPlan.model}`}${videoPlan.pictures > 0 ? ` (after drawing ${videoPlan.pictures} missing shot image${videoPlan.pictures === 1 ? "" : "s"})` : ""}. ${isLocalVideoModel(videoPlan.model) ? "Each new clip is up to 5 seconds." : "New clips use your video model's credits or limits."}`
                 : "Lomra will use your existing clips and saved jobs."}
               {videoPlan.clips > 0 && modelPrices.has(`video:${videoPlan.model}`) && ` Model rate: ${modelPrices.get(`video:${videoPlan.model}`)}.`}
               {videoPlan.resumes > 0 && ` Saved jobs to resume: ${videoPlan.resumes}.`}
@@ -2170,7 +2186,8 @@ export function FloatingPrompt({ ref, canvasId = "default", loading = false, onA
           <DialogHeader>
             <DialogTitle>Generate clip take?</DialogTitle>
             <DialogDescription>
-              Generate one clip with {workspaceMediaName(takePlan.model) ?? takePlan.model} using your video model’s credits or limits.
+              {isLocalVideoModel(takePlan.model) ? "Generate one clip locally from the shot's first frame. The clip can be up to 5 seconds long."
+                : `Generate one clip with ${workspaceMediaName(takePlan.model) ?? takePlan.model} using your video model’s credits or limits.`}
               {modelPrices.has(`video:${takePlan.model}`) && ` Model rate: ${modelPrices.get(`video:${takePlan.model}`)}.`}
             </DialogDescription>
           </DialogHeader>

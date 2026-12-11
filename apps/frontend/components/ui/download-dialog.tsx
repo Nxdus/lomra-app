@@ -5,9 +5,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function DownloadDialog({ title, description, onClose, onDownload }: {
+export function DownloadDialog({ title, description, details, onClose, onDownload }: {
   title: string;
   description: ReactNode;
+  details?: ReactNode;
   onClose: (started: boolean) => void;
   onDownload: () => Promise<void>;
 }) {
@@ -38,6 +39,7 @@ export function DownloadDialog({ title, description, onClose, onDownload }: {
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
+      {details}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <DialogFooter>
         <Button ref={dismiss} variant="outline" disabled={busy} onClick={() => onClose(false)}>Not now</Button>

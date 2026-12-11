@@ -5,7 +5,7 @@ import { GOOGLE_API, GOOGLE_MODEL_PREFIX, GEMINI_MODEL, OMNI_MODEL, VEO_MODEL, g
 import { generationPlan, generationTools, routingInstruction } from "./generation-tools";
 import { sameOrigin } from "../same-origin";
 import { usd } from "../models/price";
-import { OLLAMA_OFFLINE, OLLAMA_PREFIX, ollamaCapabilities, ollamaErrorMessage, ollamaUrl, validOllamaName } from "../ollama/ollama";
+import { OLLAMA_OFFLINE, OLLAMA_PREFIX, ollamaCapabilities, ollamaErrorMessage, ollamaOptions, ollamaUrl, validOllamaName } from "../ollama/ollama";
 
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -114,9 +114,10 @@ export async function POST(request: Request) {
         }))
         : input;
       url = google ? `${GOOGLE_API}/openai/chat/completions` : local ? `${localBase}/v1/chat/completions` : "https://openrouter.ai/api/v1/chat/completions";
-      payload = { model: upstreamModel, messages, stream: true, ...(google ? { stream_options: { include_usage: true } } : {}) };
+      const options = local ? await ollamaOptions(upstreamModel) : {};
+      payload = { model: upstreamModel, messages, stream: true, ...options, ...(google ? { stream_options: { include_usage: true } } : {}) };
       if (action === "route" && (google || local)) {
-        payload = { model: upstreamModel, messages: [{ role: "system", content: routingInstruction }, ...messages], tools: google ? googleTools(generationTools) : generationTools, tool_choice: "auto", stream: true, ...(google ? { stream_options: { include_usage: true } } : {}) };
+        payload = { model: upstreamModel, messages: [{ role: "system", content: routingInstruction }, ...messages], tools: google ? googleTools(generationTools) : generationTools, tool_choice: "auto", stream: true, ...options, ...(google ? { stream_options: { include_usage: true } } : {}) };
       } else if (action === "route") {
         payload = { model, messages: [{ role: "system", content: routingInstruction }, ...input],
           modalities: ["text"], provider: { require_parameters: true },

@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { DownloadIcon, PauseIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ConfirmDelete } from "@/components/confirm-delete";
-import { HunyuanIcon } from "@/components/hunyuan-icon";
 import { Local3dHuggingFace, type Local3dRequest } from "@/components/local3d-huggingface";
 import { LocalModelRow } from "@/components/local-model-row";
-import { TripoIcon } from "@/components/tripo-icon";
+import { Local3dModelOptions } from "@/components/prompt/local3d-options-popover";
+import { LocalModelHeading } from "@/components/local-model-heading";
 import { DownloadDialog } from "@/components/ui/download-dialog";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/components/ui/toast";
@@ -27,8 +27,8 @@ export function Local3dSettings() {
   const percent = job && job.total > 0 ? Math.min(100, Math.round(job.received / job.total * 100)) : null;
   const ready = status?.supported ? status : null;
   const hasInstalledModel = !!ready?.engine && ready.models.some((model) => model.installed && model.fits);
-  const statusLabel = status === undefined ? "Checking…" : status === null ? "Desktop app required"
-    : !status.supported ? "Unavailable" : job ? `Downloading…${queued.length ? ` ${queued.length} queued` : ""}` : hasInstalledModel ? "Ready" : "No models installed";
+  const statusLabel = status === undefined ? "Checking…" : !status?.supported ? undefined
+    : job ? `Downloading${queued.length ? ` · ${queued.length} queued` : ""}` : hasInstalledModel ? "Ready" : "No models installed";
 
   async function start(request: Local3dRequest) {
     setStarting(true);
@@ -56,28 +56,14 @@ export function Local3dSettings() {
       onDownload={() => start(confirming.id)}
     />}
 
-    <div className="flex items-center gap-3">
-      <div aria-hidden="true" className="flex shrink-0 gap-1 text-muted-foreground">
-        <HunyuanIcon className="size-5" />
-        <TripoIcon className="size-5" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <h2 id="local3d-heading" className="text-sm font-semibold">3D models</h2>
-          <p className="text-xs text-muted-foreground">Local image-to-3D models</p>
-        </div>
-        <div role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${hasInstalledModel && !job ? "bg-primary" : "bg-muted-foreground/40"}`} />
-          <span>{statusLabel}</span>
-        </div>
-      </div>
-    </div>
+    <LocalModelHeading id="local3d-heading" title="3D models" description="Turn images into 3D objects with Hunyuan3D or TripoSR." status={statusLabel} />
 
     {status === undefined ? null
-    : status === null ? <p className="text-xs text-muted-foreground">Local 3D models need the Lomra desktop app (restart it if you just updated).</p>
+    : status === null ? <p className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">Open the Lomra desktop app to download 3D models.</p>
     : !status.supported ? <p className="text-xs text-muted-foreground">{status.reason ?? "Local 3D generation is not available for this computer."}</p>
     : <>
-      <ul className="divide-y">
+      <Local3dHuggingFace status={status} onDownload={start} />
+      <ul className="flex flex-col gap-1">
         {status.models.map((model) => {
           const installing = job?.id === model.id;
           const waiting = queued.some(({ id }) => id === model.id);
@@ -87,15 +73,16 @@ export function Local3dSettings() {
           const action = installing
             ? { label: pausable ? "Pause download" : "Cancel setup", icon: pausable ? <PauseIcon aria-hidden="true" /> : <XIcon aria-hidden="true" />, onClick: () => void cancel(model.id) }
             : waiting ? { label: "Cancel download", icon: <XIcon aria-hidden="true" />, onClick: () => void cancel(model.id) }
-            : model.installed ? { label: "Remove", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
+            : model.installed ? { label: "Remove", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
             : !model.fits ? undefined
             // The user agreed to this download before; ask again only if it now includes the engine.
-            : paused ? { label: "Resume download", disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => ready?.engine ? resume(model.id) : setConfirming(model) }
-            : { label: "Download", icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) };
-          const secondary = paused ? { label: "Delete unfinished download", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined;
+            : paused ? { label: "Resume download", iconOnly: true, disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => ready?.engine ? resume(model.id) : setConfirming(model) }
+            : { label: "Download", iconOnly: true, icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) };
+          const secondary = paused ? { label: "Delete unfinished download", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined;
           return <li key={model.id}>
             <LocalModelRow name={model.name} description={`${model.quality} · ${model.note}`}
-              size={localModelSize(model.bytes)} status={modelStatus} action={action} secondary={secondary} />
+              size={localModelSize(model.bytes)} status={modelStatus} action={action} secondary={secondary}
+              settings={model.installed && <Local3dModelOptions model={model.id} info={model} />} />
             {installing && job && <div className="flex flex-col gap-2 pb-2">
               <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate">{stageLabel[job.stage]} · {job.label}{job.total > 0 && ` · ${localModelSize(job.received)} of ${localModelSize(job.total)}`}</span>
@@ -107,7 +94,6 @@ export function Local3dSettings() {
         })}
       </ul>
       {status.error && <p role="alert" className="whitespace-pre-line text-xs text-destructive">{status.error}</p>}
-      <Local3dHuggingFace status={status} onDownload={start} />
     </>}
   </section>;
 }

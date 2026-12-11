@@ -3,13 +3,9 @@
 import { useState } from "react";
 import { ApiKeysPanel } from "@/components/api-settings";
 import type { KeyedProvider } from "@/components/api-provider";
-import { OllamaSettings } from "@/components/ollama-settings";
-import { SdSettings } from "@/components/sd-settings";
-import { PictureAiSettings } from "@/components/picture-ai-settings";
-import { Local3dSettings } from "@/components/local3d-settings";
+import { LocalModelsPanel } from "@/components/local-models-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const panelClassName = "-mx-3 min-h-0 max-h-[min(38rem,calc(100vh-14rem))] overflow-y-auto overscroll-contain px-3 pb-4";
@@ -69,7 +65,7 @@ export function ModelSetupDialog({
       }
       onOpenChange(nextOpen);
     }}>
-      <DialogContent showCloseButton={!continuing} className="flex max-w-2xl flex-col gap-0 overflow-hidden rounded-3xl p-5 pb-4 sm:p-6 sm:pb-5">
+      <DialogContent showCloseButton={!continuing} className="flex flex-col gap-0 overflow-hidden rounded-3xl p-5 pb-4 sm:max-w-2xl sm:p-6 sm:pb-5">
         <DialogHeader className="mb-4 shrink-0 gap-1.5 pr-8">
           <DialogTitle>Set up models to generate</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
@@ -81,7 +77,7 @@ export function ModelSetupDialog({
                 ? `Add your ${providerLabel(targetProvider)} API key to start using ${modelName}.`
                 : targetProvider
                   ? `Configure ${providerLabel(targetProvider)} to start generating.`
-                  : "Configure your cloud API keys (Google AI, OpenRouter, Fal) or local models (Ollama, Stable Diffusion, Hunyuan 3D) to start generating."}
+                  : "Configure your cloud API keys or install local models for chat, images, videos, and 3D."}
           </DialogDescription>
         </DialogHeader>
 
@@ -99,14 +95,8 @@ export function ModelSetupDialog({
             />
           </TabsContent>
 
-          <TabsContent value="local" className={`${panelClassName} flex flex-col gap-5`}>
-            <OllamaSettings />
-            <Separator />
-            <SdSettings search={imageSearch} />
-            <Separator />
-            <PictureAiSettings />
-            <Separator />
-            <Local3dSettings />
+          <TabsContent value="local" className="min-h-0">
+            <LocalModelsPanel imageSearch={imageSearch} showVideo={!onContinue} />
           </TabsContent>
         </Tabs>
 

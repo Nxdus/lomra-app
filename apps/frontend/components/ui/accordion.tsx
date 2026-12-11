@@ -50,13 +50,14 @@ function AccordionTrigger({
 
 function AccordionContent({
   className,
+  panelClassName,
   children,
   ...props
-}: AccordionPrimitive.Panel.Props) {
+}: AccordionPrimitive.Panel.Props & { panelClassName?: string }) {
   return (
     <AccordionPrimitive.Panel
       data-slot="accordion-content"
-      className="overflow-hidden text-sm data-open:animate-accordion-down data-closed:animate-accordion-up"
+      className={cn("overflow-hidden text-sm data-open:animate-accordion-down data-closed:animate-accordion-up", panelClassName)}
       {...props}
     >
       <div

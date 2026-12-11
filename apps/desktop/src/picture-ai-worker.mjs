@@ -3,7 +3,8 @@ import { writeFileSync } from 'node:fs';
 import ort from 'onnxruntime-node';
 import sharp from 'sharp';
 
-const [operation, modelPath, inputFile, outFile, scaleArg] = process.argv.slice(2);
+const [operation, modelPath, inputFile, outFile, scaleArg, threadsArg] = process.argv.slice(2);
+const sessionOptions = { executionProviders: ['cpu'], ...(threadsArg ? { intraOpNumThreads: Number(threadsArg) } : {}) };
 const maxSide = 8192;
 const maxPixels = 36_000_000;
 const maxPngBytes = 20 * 1024 * 1024;
@@ -87,7 +88,7 @@ async function runRemoveBackground() {
     tensorData[2 * plane + i] = (modelInput[i * 3 + 2] / 255 - mean[2]) / std[2];
   }
 
-  const session = await ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'] });
+  const session = await ort.InferenceSession.create(modelPath, sessionOptions);
   try {
     emit({ stage: 'processing', done: 0, total: 1 });
     const result = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', tensorData, [1, 3, 1024, 1024]) });
@@ -134,7 +135,7 @@ async function runUpscale() {
   const tilesY = Math.ceil(height / tileSize);
   const total = tilesX * tilesY;
 
-  const session = await ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'] });
+  const session = await ort.InferenceSession.create(modelPath, sessionOptions);
   const outRgb = Buffer.alloc(outW * outH * 3);
   try {
     let done = 0;

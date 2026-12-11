@@ -2,8 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { desktopOllama } from "@/lib/desktop";
-import { storage } from "@/lib/storage";
-import { defaultOllamaUrl, parseOllamaUrl } from "@/lib/ollama-url";
+import { defaultOllamaUrl } from "@/lib/ollama-url";
 
 export type OllamaModel = { id: string; size: number; tools: boolean; vision: boolean };
 /** A model download. `percent` is null until Ollama reports sizes; the byte counts cover all of its files. */
@@ -150,16 +149,6 @@ async function uninstallCli() {
   } finally { emit({ uninstalling: false }); }
 }
 
-/** Points the app at another Ollama server; an empty address goes back to this computer. */
-async function setServer(address: string) {
-  const value = address.trim();
-  const url = value ? parseOllamaUrl(value) : undefined;
-  if (value && !url) throw new Error("Enter an address like http://192.168.1.20:11434");
-  const custom = url && url !== defaultOllamaUrl;
-  await storage("settings/ollama-url", custom ? "PUT" : "DELETE", custom ? url : undefined);
-  await refresh();
-}
-
 /** The shared store behind the hook, exported for tests. */
 export const ollamaStore = { subscribe, snapshot: () => store, install, cancel };
 
@@ -171,6 +160,6 @@ export function useOllama() {
     running: state?.running ?? null, models: state?.models ?? emptyModels, pull, installing, uninstalling, starting,
     canStart: state?.canStart ?? false, canUninstall: state?.canUninstall ?? false, installMethod: state?.installMethod ?? null,
     url: state?.url ?? defaultOllamaUrl, remote: state?.remote ?? false,
-    refresh, install, cancel, remove, start, installCli, uninstallCli, setServer,
+    refresh, install, cancel, remove, start, installCli, uninstallCli,
   };
 }

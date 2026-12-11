@@ -10,6 +10,7 @@ import {
   geminiVideoModel,
   isBrowserModel,
   isLocal3dModel,
+  isLocalVideoModel,
   isOllamaModel,
   isSdModel,
   modelProvider,
@@ -204,7 +205,7 @@ function modelEntryProvider(kind: ListedModelKind, id: string): ListedModelProvi
 }
 
 function isLocalOrAgentModel(id: string) {
-  return isSdModel(id) || isLocal3dModel(id) || isOllamaModel(id) || !!localAgentModel(id);
+  return isSdModel(id) || isLocal3dModel(id) || isLocalVideoModel(id) || isOllamaModel(id) || !!localAgentModel(id);
 }
 
 /** Turns a failed catalog request into an empty list and records its name, so a listing can say it is incomplete. */

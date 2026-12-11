@@ -32,12 +32,24 @@ function fakes(upAfter) {
 test('start runs `ollama serve` once and waits until it answers', async () => {
   const { spawned, options } = fakes(2);
   const ollama = createOllama(options);
-  expect(await Promise.all([ollama.start(), ollama.start()])).toEqual([true, true]);
+  const started = ollama.start();
+  const status = ollama.status();
+  expect(await Promise.all([started, ollama.start()])).toEqual([true, true]);
+  expect((await status).running).toBe(true);
   expect(spawned).toHaveLength(1);
   expect(spawned[0].file).toBe('/usr/bin/ollama');
   expect(spawned[0].args).toEqual(['serve']);
   ollama.stop();
   expect(spawned[0].proc.killed).toBe(true);
+});
+
+test('quitting while Ollama is being probed does not start an orphan process', async () => {
+  const { spawned, options } = fakes();
+  const ollama = createOllama(options);
+  const startup = ollama.start();
+  ollama.stop();
+  expect(await startup).toBe(false);
+  expect(spawned).toHaveLength(0);
 });
 
 test('start leaves a running server alone and gives up when the CLI is missing, exits or is user-managed', async () => {

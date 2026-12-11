@@ -4,6 +4,7 @@ import { characterImageLimit, characterImageType, characterNameLimit, characterN
 import { referenceSetNameLimit } from '../reference-sets';
 import { validSdModelSettings, validSdSettings, validSdUsed } from '../sd-settings';
 import { validLocal3dSettings } from '../local3d-settings';
+import { validLocalOptions, type LocalOptionKind } from '../local-model-options';
 import { validAspectRatio } from '../image-canvas/provenance-setup';
 import { MAX_MEDIA_ITEMS } from '../../components/prompt/media';
 import { canvasCardType, canvasLinkLimit, canvasRelations, canvasRoles, canvasTextLimit, canvasTitleLimit } from '../image-canvas/canvas-harness';
@@ -101,6 +102,9 @@ function validSetting(id: string, value: unknown) {
   if (id === 'ollama-url') return typeof value === 'string' && value.length <= 200 && parseOllamaUrl(value) === value;
   if (id === 'sd-settings') return validSdSettings(value);
   if (id === 'local3d-settings') return validLocal3dSettings(value);
+  if (id === 'local-video-ram-assist') return typeof value === 'boolean';
+  const localOptions = /^local-options-(video|picture|ollama)-[a-z0-9_-]{1,64}$/.exec(id);
+  if (localOptions) return validLocalOptions(localOptions[1] as LocalOptionKind, value);
   if (id === 'speech-model') return typeof value === 'string' && /^[a-z0-9-]{1,32}$/.test(value);
   if (id === 'agent-effort') {
     return record(value) && Object.entries(value).every(([agent, level]) => ['claude', 'codex'].includes(agent) && typeof level === 'string' && /^[a-z]{3,8}$/.test(level));

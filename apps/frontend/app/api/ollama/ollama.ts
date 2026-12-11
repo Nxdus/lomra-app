@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { dataDir } from "@/lib/local-store/data-dir";
+import { localOptionsId, validLocalOptions, type LocalOptions } from "@/lib/local-model-options";
 import { defaultOllamaUrl, parseOllamaUrl } from "@/lib/ollama-url";
 
-/** The Ollama server: the address saved in Settings, else OLLAMA_URL, else this computer. */
+/** A previously saved Ollama server, else OLLAMA_URL, else this computer. */
 export async function ollamaUrl() {
   try {
     const saved: unknown = JSON.parse(await readFile(join(dataDir(), "settings", "ollama-url.json"), "utf8"));
@@ -19,7 +20,15 @@ export const OLLAMA_PREFIX = "ollama/";
 export const validOllamaName = (name: unknown): name is string =>
   typeof name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(name) && !name.includes("..");
 
-export const OLLAMA_OFFLINE = "Cannot reach Ollama. Start it, or check the server address in Settings.";
+export const OLLAMA_OFFLINE = "Cannot reach Ollama. Check its status in Settings → Local models → Language.";
+
+export async function ollamaOptions(model: string): Promise<LocalOptions<"ollama">> {
+  const id = await localOptionsId("ollama", model);
+  try {
+    const saved: unknown = JSON.parse(await readFile(join(dataDir(), "settings", `${id}.json`), "utf8"));
+    return validLocalOptions("ollama", saved) ? saved as LocalOptions<"ollama"> : {};
+  } catch { return {}; }
+}
 
 export async function ollamaCapabilities(base: string, model: string, signal?: AbortSignal) {
   try {
