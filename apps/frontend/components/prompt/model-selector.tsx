@@ -8,7 +8,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { createSelectionSaver } from "./selection-saver";
 import { isMultiview } from "./multiview";
-import { browserImageModel, geminiImageModel, geminiVideoModel, modelProvider, isOllamaModel, ollamaPrefix, isSdModel, sdPrefix, isLocal3dModel, local3dPrefix } from "./generation";
+import { browserImageModel, geminiImageModel, geminiVideoModel, modelProvider, isOllamaModel, ollamaPrefix, isSdModel, sdPrefix, isLocal3dModel, local3dPrefix, isLocalVideoModel, localVideoPrefix } from "./generation";
 import { useOllama } from "@/hooks/use-ollama";
 import { useSd } from "@/hooks/use-sd";
 import { useLocal3d } from "@/hooks/use-local3d";
@@ -18,10 +18,10 @@ import { TripoIcon } from "@/components/tripo-icon";
 import { toast } from "@/components/ui/toast";
 import { getSetting, saveSetting } from "@/lib/settings";
 import { useDisabledAgents } from "@/hooks/use-disabled-agents";
-import { desktopAgents } from "@/lib/desktop";
+import { desktopAgents, desktopLocalVideo, type LocalVideoStatus } from "@/lib/desktop";
 import { localAgentModel } from "./agent-chat";
 import { callProvider, useApiProviders, type KeyedProvider } from "@/components/api-provider";
-import { KeyIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { FilmIcon, KeyIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { StabilityIcon } from "@/components/stability-icon";
 import { OllamaIcon } from "@/components/ollama-icon";
 import falIcon from "./provider-icons/fal.png";
@@ -121,6 +121,7 @@ function ModelProviderIcon({ value, provider }: { value: string; provider: Group
     </span>;
   }
   if (isLocal3dModel(model)) return <Local3dIcon id={model.slice(local3dPrefix.length)} className="size-3 shrink-0" />;
+  if (isLocalVideoModel(model)) return <FilmIcon aria-hidden="true" className="size-3 shrink-0" />;
   if (isSdModel(model)) {
     return <span role="img" aria-label="Provider: Stable Diffusion" title="Stable Diffusion" className="shrink-0">
       <StabilityIcon className="size-3 shrink-0" />
@@ -164,6 +165,11 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
   const ollama = useOllama();
   const sd = useSd();
   const local3d = useLocal3d();
+  const [localVideo, setLocalVideo] = useState<LocalVideoStatus | null>();
+  const refreshLocalVideo = useCallback(() => {
+    return (desktopLocalVideo()?.status() ?? Promise.resolve(null)).catch(() => null).then(setLocalVideo);
+  }, []);
+  useEffect(() => { void refreshLocalVideo(); }, [refreshLocalVideo]);
   const isInstalled = useCallback((value: string) => {
     const model = value.slice(value.indexOf(":") + 1);
     if (isOllamaModel(model) && ollama.running) {
@@ -175,8 +181,9 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
     if (isLocal3dModel(model) && local3d.status) {
       return local3d.status.models.some((item) => item.installed && item.id === model.slice(local3dPrefix.length));
     }
+    if (isLocalVideoModel(model) && localVideo !== undefined) return !!localVideo?.models?.some(({ id, installed }) => installed && model === `${localVideoPrefix}${id}`);
     return true;
-  }, [ollama.running, ollama.models, sd.status, local3d.status]);
+  }, [ollama.running, ollama.models, sd.status, local3d.status, localVideo]);
   const groups = allGroups.map((group) => ({
     ...group,
     models: group.models.filter((item) => isInstalled(item.value) && (item.custom || !hiddenModels.includes(item.value))),
@@ -446,6 +453,7 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
         local3dSupported: !!local3d.status?.supported,
         local3dPrefix,
         local3dInstalledModels,
+        localVideoModels: localVideo?.models?.filter(({ installed }) => installed).map(({ id, name }) => ({ id: `${localVideoPrefix}${id}`, name })),
         browserAvailable,
         browserImageModel,
         geminiAvailable,
@@ -505,7 +513,7 @@ export function ModelSelector({ models, onModelsChange, onCatalogInfoChange, onS
     <div className="flex min-w-0 max-w-[min(15rem,calc(100vw-8rem))] shrink-0 flex-col items-end gap-1">
       <Select multiple items={items} open={open} onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (nextOpen) void Promise.all([refreshOllama(), refreshSd(), refreshLocal3d()]);
+        if (nextOpen) void Promise.all([refreshOllama(), refreshSd(), refreshLocal3d(), refreshLocalVideo()]);
       }}
         value={models} onValueChange={(nextModels) => {
           const added = nextModels.find((value) => !models.includes(value));

@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { legacyVideoRamSetting, localOptionsId } from "@/lib/local-model-options";
 import { canvasResults, generate, modelFiles, requiresImage, safeMediaUrl, selectedModel, isMultiview, multiviewError, type Generation, type ModelViews } from "./generation";
+
+test("local video passes each model's RAM preference separately from generation options", async () => {
+  const originalFetch = globalThis.fetch;
+  const wan = "wan-2.2-ti2v-5b";
+  const ltx = "ltx-video-2b-distilled";
+  const calls: unknown[] = [];
+  const settings = [
+    { id: legacyVideoRamSetting, value: true },
+    { id: await localOptionsId("video", wan), value: { ramAssist: false, fps: 24 } },
+  ];
+  globalThis.fetch = (async () => Response.json(settings)) as typeof fetch;
+  Object.assign(globalThis, { window: { lomra: { localVideo: {
+    onProgress: () => () => {},
+    generate: async (_id: string, input: unknown) => { calls.push(input); return { video: "data:video/mp4;base64,YQ==" }; },
+  } } } });
+  try {
+    for (const model of [wan, ltx]) {
+      await generate({ id: model, model: `local-video/${model}`, category: "video", status: "Waiting", prompt: "A kite" },
+        async () => { throw new Error("Expected local generation"); }, new AbortController().signal, () => {});
+    }
+    assert.deepEqual(calls.map((input) => {
+      const { model, ramAssist, options } = input as { model: string; ramAssist: boolean; options: unknown };
+      return { model, ramAssist, options };
+    }), [{ model: wan, ramAssist: false, options: { fps: 24 } }, { model: ltx, ramAssist: true, options: {} }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete (globalThis as { window?: unknown }).window;
+  }
+});
 
 test("Hunyuan maps texture intent to textured_mesh without changing unspecified defaults", async () => {
   const views: ModelViews = Object.fromEntries(["front", "back", "left"].map((view, i) => [view, { url: `data:image/png;base64,${["YQ==", "Yg==", "Yw=="][i]}`, name: view }]));

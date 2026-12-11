@@ -1,10 +1,12 @@
-import type { DesktopAgentApi, DesktopSdApi, DesktopVideoApi } from "@/lib/desktop";
+import type { DesktopAgentApi, DesktopLocalVideoApi, DesktopSdApi, DesktopVideoApi } from "@/lib/desktop";
 import { googleFlowModel, googlePicsModel } from "@/lib/workspace-media";
 import {
   browserImageModel,
   geminiImageModel,
   geminiVideoModel,
+  isLocalVideoModel,
   isSdModel,
+  localVideoPrefix,
   modelProvider,
   videoStartImage,
 } from "./generation";
@@ -28,6 +30,7 @@ export type StoryboardPreflightOptions = {
   desktopVideo?: DesktopVideoApi | null;
   desktopAgents?: DesktopAgentApi | null;
   desktopSd?: DesktopSdApi | null;
+  desktopLocalVideo?: Pick<DesktopLocalVideoApi, "status"> | null;
   storageFile?: (id: string) => Promise<Blob | undefined>;
 };
 
@@ -52,6 +55,7 @@ export async function preflightStoryboardVideo({
   desktopVideo,
   desktopAgents,
   desktopSd,
+  desktopLocalVideo,
   storageFile,
 }: StoryboardPreflightOptions): Promise<StoryboardPreflightResult> {
   const blockers: StoryboardPreflightBlocker[] = [];
@@ -133,10 +137,15 @@ export async function preflightStoryboardVideo({
       blockers.push({ message: "Select a video model in the prompt toolbar first." });
     } else if (!videoStartImage(videoModel)) {
       blockers.push({
-        message: "This video model cannot start from a picture. Choose Google Flow, Gemini Omni, Gemini Create video or an OpenRouter video model.",
+        message: "Choose a video model that supports a first frame.",
       });
     } else {
-      if (videoModel === geminiVideoModel) {
+      if (isLocalVideoModel(videoModel)) {
+        const status = await desktopLocalVideo?.status().catch(() => null);
+        if (!status?.models?.some(({ id, installed }) => installed && videoModel === `${localVideoPrefix}${id}`)) {
+          blockers.push({ message: "Download the video model in Settings → Local models in the Lomra desktop app." });
+        }
+      } else if (videoModel === geminiVideoModel) {
         if (!desktopAgents?.browserGemini) {
           blockers.push({ message: "Gemini video generation requires an up-to-date Lomra desktop app." });
         }

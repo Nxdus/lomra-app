@@ -3,6 +3,7 @@ import { test, expect } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { localOptionsId } from '../../../../lib/local-model-options';
 
 process.env.LOMRA_DATA_DIR = await mkdtemp(join(tmpdir(), 'lomra-route-'));
 const { GET, PUT, DELETE, POST } = await import('./route');
@@ -40,6 +41,9 @@ test('removed catalog models and an empty selection are saved', async () => {
     { id: 'selected-models', value: [] },
     { id: 'disabled-agents', value: ['opencode'] },
     { id: 'speech-model', value: 'base' },
+    { id: await localOptionsId('video', 'wan-2.2-ti2v-5b'), value: { longEdge: 768, fps: 24, seed: 42, ramAssist: false } },
+    { id: await localOptionsId('ollama', 'qwen3:4b'), value: { temperature: 0.3 } },
+    { id: await localOptionsId('picture', 'birefnet-lite'), value: { threads: 3 } },
     { id: 'agent-limits', value: { claude: { updatedAt: 1795020000000, windows: [{ id: 'five_hour', label: '5 hr', usedPercent: 35, resetsAt: 1795026600 }] } } },
   ];
   for (const { id, value } of settings) {

@@ -40,11 +40,10 @@ Note the time when you start each part, and whether you used help.
 
 1. In **Welcome to Lomra** choose **Start with blank canvas**.
 2. Open the menu button at the lower left, then **Settings** → **Local models**.
-3. **Ollama**: choose the download icon, then **Install**. Windows may ask for
-   permission. If it opens a web page instead, install from there and choose
-   **Check again**. Already have Ollama? If it says **Not running**, choose the
-   start icon.
-4. When Ollama says **Running**, download **Qwen 3 4B** (about 2.5 GB), or
+3. On the **Language** tab, choose **Install Ollama** if needed. Windows may ask for
+   permission. If it opens a web page, install from there and choose **Check again**.
+   Lomra starts an installed Ollama when it opens.
+4. Once Ollama is connected, download **Qwen 3 4B** (about 2.5 GB), or
    **Llama 3.2 3B** (about 2 GB) on a computer with 8 GB of memory.
 5. **Stable Diffusion**: download **SD Turbo** and choose **Download** in the
    dialog.

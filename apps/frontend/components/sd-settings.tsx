@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DownloadIcon, FolderOpenIcon, PauseIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
+import { DownloadIcon, FilePlusIcon, FolderInputIcon, FolderOpenIcon, PauseIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { LocalModelRow } from "@/components/local-model-row";
+import { SdModelOptions } from "@/components/prompt/image-options-popover";
+import { LocalModelHeading } from "@/components/local-model-heading";
 import { SdHuggingFace } from "@/components/sd-huggingface";
 import { SdLocalDialog } from "@/components/sd-local-dialog";
-import { StabilityIcon } from "@/components/stability-icon";
+import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { DownloadDialog } from "@/components/ui/download-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
@@ -30,8 +33,8 @@ export function SdSettings({ search }: { search?: string }) {
   const models = status?.models.filter((model) => model.id !== job?.id && !queued.some(({ id }) => id === model.id)) ?? [];
   const percent = job && job.total > 0 ? Math.min(100, Math.round(job.received / job.total * 100)) : null;
   const ready = !!status?.supported && status.engine && status.models.some((model) => model.installed);
-  const statusLabel = status === undefined ? "Checking…" : status === null ? "Desktop app required"
-    : !status.supported ? "Unavailable" : job ? `Downloading…${queued.length ? ` ${queued.length} queued` : ""}` : ready ? "Ready" : "No models installed";
+  const statusLabel = status === undefined ? "Checking…" : !status?.supported ? undefined
+    : job ? `Downloading${queued.length ? ` · ${queued.length} queued` : ""}` : ready ? "Ready" : "No models installed";
   const hasLocal = !!status?.models.some((model) => model.local);
   useEffect(() => {
     if (!hasLocal) return;
@@ -87,26 +90,30 @@ export function SdSettings({ search }: { search?: string }) {
       onDownload={() => start(confirming.id)}
     />}
 
-    <div className="flex items-center gap-3">
-      <StabilityIcon className="size-5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <h2 id="sd-heading" className="text-sm font-semibold">Stable Diffusion</h2>
-          <p className="text-xs text-muted-foreground">Local image models</p>
-        </div>
-        <div role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${ready && !job ? "bg-primary" : "bg-muted-foreground/40"}`} />
-          <span>{statusLabel}</span>
-        </div>
-      </div>
-    </div>
+    <LocalModelHeading id="sd-heading" title="Image models" description="Create and edit images with Stable Diffusion." status={statusLabel} />
     {status?.error && <p role="alert" className="whitespace-pre-line text-xs text-destructive">{status.error}</p>}
 
     {status === undefined ? null
-    : status === null ? <p className="text-xs text-muted-foreground">Local image models need the Lomra desktop app (restart it if you just updated).</p>
+    : status === null ? <p className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">Open the Lomra desktop app to download image models.</p>
     : !status.supported ? <p className="text-xs text-muted-foreground">Local image generation is not available for this computer yet.</p>
     : <>
-    <ul className="divide-y">
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1"><SdHuggingFace status={status} onDownload={start} initialQuery={search} /></div>
+      <DropdownMenu>
+        <Tip label="Import local models">
+          <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon" />} aria-label="Import local models" disabled={picking}>
+            <FolderInputIcon aria-hidden="true" />
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent align="end" className="w-auto">
+          <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => void pickLocal("file")}><FilePlusIcon aria-hidden="true" />Add a file from this computer</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void pickLocal("folder")}><FolderOpenIcon aria-hidden="true" />Scan a model folder</DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+    <ul className="flex flex-col gap-1">
       {job && <li className="pb-2">
         <LocalModelRow name={job.name}
           description={`${job.stage === "engine" ? "Downloading image engine" : "Downloading model"} · ${localModelSize(job.received)}${job.total > 0 ? ` of ${localModelSize(job.total)}` : ""}`}
@@ -144,23 +151,19 @@ export function SdSettings({ search }: { search?: string }) {
               </SelectContent>
             </Select> : undefined}
             secondary={model.local && (!model.installed || !status.engine)
-              ? { label: "Remove from Lomra", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
+              ? { label: "Remove from Lomra", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
               : model.partial
-              ? { label: "Delete unfinished download", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined}
+              ? { label: "Delete unfinished download", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined}
             action={model.local && model.localState !== "ready" ? { label: "Locate…", icon: <FolderOpenIcon aria-hidden="true" />, disabled: picking, onClick: () => void pickLocal("locate", model.id) }
-              : model.local && !status.engine ? { label: "Download image engine", icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) }
-              : model.installed ? { label: model.local ? "Remove from Lomra" : "Remove", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
+              : model.local && !status.engine ? { label: "Download image engine", iconOnly: true, icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) }
+              : model.installed ? { label: model.local ? "Remove from Lomra" : "Remove", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
               // The user agreed to this download before; ask again only if it now includes the engine.
-              : model.partial ? { label: "Resume download", disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => status.engine ? resume(model.id) : setConfirming(model) }
-              : { label: "Download", icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) }} />
+              : model.partial ? { label: "Resume download", iconOnly: true, disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => status.engine ? resume(model.id) : setConfirming(model) }
+              : { label: "Download", iconOnly: true, icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) }}
+            settings={model.installed && <SdModelOptions sdModel={model.id} sdStatus={status} />} />
         </li>;
       })}
     </ul>
-    <div className="flex flex-wrap gap-2">
-      <Button variant="outline" disabled={picking} onClick={() => void pickLocal("file")}>Add a file from this computer</Button>
-      <Button variant="outline" disabled={picking} onClick={() => void pickLocal("folder")}>Scan a model folder</Button>
-    </div>
-    <SdHuggingFace status={status} onDownload={start} initialQuery={search} />
     </>}
   </section>;
 }

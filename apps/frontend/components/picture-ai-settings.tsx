@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { DownloadIcon, PauseIcon, PlayIcon, ScanIcon, Trash2Icon, XIcon } from "lucide-react";
+import { DownloadIcon, PauseIcon, PlayIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { LocalModelRow } from "@/components/local-model-row";
+import { LocalModelNumberOptions } from "@/components/local-model-options";
+import { LocalModelHeading } from "@/components/local-model-heading";
 import { localModelSize } from "@/components/ollama-settings";
 import { DownloadDialog } from "@/components/ui/download-dialog";
 import { Progress } from "@/components/ui/progress";
@@ -21,8 +23,8 @@ export function PictureAiSettings() {
   const queued = status?.queued ?? [];
   const percent = job && job.total > 0 ? Math.min(100, Math.round(job.received / job.total * 100)) : null;
   const ready = !!status?.supported && status.models.some((model) => model.installed);
-  const statusLabel = status === undefined ? "Checking…" : status === null ? "Desktop app required"
-    : !status.supported ? "Unavailable" : job ? `Downloading…${queued.length ? ` ${queued.length} queued` : ""}` : ready ? "Ready" : "No models installed";
+  const statusLabel = status === undefined ? "Checking…" : !status?.supported ? undefined
+    : job ? `Downloading${queued.length ? ` · ${queued.length} queued` : ""}` : ready ? "Ready" : "No models installed";
 
   async function start(request: string) {
     setStarting(true);
@@ -54,26 +56,14 @@ export function PictureAiSettings() {
       onDownload={() => start(confirming.id)}
     />}
 
-    <div className="flex items-center gap-3">
-      <ScanIcon className="size-5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <h2 id="picture-ai-heading" className="text-sm font-semibold">Picture tools</h2>
-          <p className="text-xs text-muted-foreground">Local background removal and upscaling</p>
-        </div>
-        <div role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${ready && !job ? "bg-primary" : "bg-muted-foreground/40"}`} />
-          <span>{statusLabel}</span>
-        </div>
-      </div>
-    </div>
+    <LocalModelHeading id="picture-ai-heading" title="Picture tools" description="Remove backgrounds and upscale images locally." status={statusLabel} />
     {status?.error && <p role="alert" className="whitespace-pre-line text-xs text-destructive">{status.error}</p>}
 
     {status === undefined ? null
-    : status === null ? <p className="text-xs text-muted-foreground">Local background removal and upscaling need the Lomra desktop app (restart it if you just updated).</p>
+    : status === null ? <p className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">Open the Lomra desktop app to download picture tools.</p>
     : !status.supported ? <p className="text-xs text-muted-foreground">Picture tools are unavailable on this computer.</p>
     : <>
-      <ul className="divide-y">
+      <ul className="flex flex-col gap-1">
         {status.models.map((model) => {
           const installing = job?.id === model.id;
           const waiting = queued.some(({ id }) => id === model.id);
@@ -82,10 +72,10 @@ export function PictureAiSettings() {
           const action = installing
             ? { label: "Pause download", icon: <PauseIcon aria-hidden="true" />, onClick: () => void cancel(model.id) }
             : waiting ? { label: "Cancel download", icon: <XIcon aria-hidden="true" />, onClick: () => void cancel(model.id) }
-            : model.installed ? { label: "Remove", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
-            : paused ? { label: "Resume download", disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => resume(model.id) }
-            : { label: "Download", icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) };
-          const secondary = paused ? { label: "Delete unfinished download", icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined;
+            : model.installed ? { label: "Remove", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) }
+            : paused ? { label: "Resume download", iconOnly: true, disabled: starting, icon: <PlayIcon aria-hidden="true" />, onClick: () => resume(model.id) }
+            : { label: "Download", iconOnly: true, icon: <DownloadIcon aria-hidden="true" />, onClick: () => setConfirming(model) };
+          const secondary = paused ? { label: "Delete unfinished download", destructive: true, icon: <Trash2Icon aria-hidden="true" />, onClick: () => setRemoving(model) } : undefined;
           return <li key={model.id}>
             <LocalModelRow
               name={model.name}
@@ -94,6 +84,8 @@ export function PictureAiSettings() {
               status={modelStatus}
               action={action}
               secondary={secondary}
+              settings={model.installed && <LocalModelNumberOptions kind="picture" model={model.id} fields={[{ name: "threads", label: "CPU threads", defaultValue: "Auto" }]}
+                description="Fewer threads leave more CPU time for other apps." />}
             />
             {installing && job && <div className="flex flex-col gap-2 pb-2">
               <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">

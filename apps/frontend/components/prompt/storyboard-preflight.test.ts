@@ -108,8 +108,29 @@ test("preflight blocks missing or incompatible video models", async () => {
   assert.equal(incompatible.ok, false);
   assert.equal(
     incompatible.blockers[0].message,
-    "This video model cannot start from a picture. Choose Google Flow, Gemini Omni, Gemini Create video or an OpenRouter video model.",
+    "Choose a video model that supports a first frame.",
   );
+});
+
+test("preflight accepts an installed local video model without a provider key", async () => {
+  const id = "wan-2.2-ti2v-5b";
+  const options = {
+    story: { story: "Test story", shots: [{ ...validShot, image: 0 }] },
+    storyImages: [{ url: "data:image/png;base64,AA==" }],
+    videoModel: `local-video/${id}`,
+    desktopVideo: supportedVideoBridge,
+  };
+  const result = await preflightStoryboardVideo({
+    ...options,
+    desktopLocalVideo: { status: async () => ({
+      models: [{ id, name: "Wan 2.2 5B", kind: "wan", text: true, image: true, supported: true, installed: true, started: true, busy: false, bytes: 0, partial: 0, missingBytes: 0, setupBytes: 0 }],
+      queued: [], downloading: null, error: null,
+    }) },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.clips, 1);
+  assert.match((await preflightStoryboardVideo(options)).blockers[0].message, /Download the video model/);
+  assert.match((await preflightStoryboardVideo({ ...options, videoModel: "local-video/wan-2.1-t2v-1.3b" })).blockers[0].message, /supports a first frame/);
 });
 
 test("preflight blocks missing API keys for video and picture generation", async () => {

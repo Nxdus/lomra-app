@@ -18,7 +18,7 @@ export function findOllama(env = process.env, platform = process.platform, exist
 }
 
 /**
- * Finds the Ollama CLI and, when asked, runs `ollama serve` for the app. A server the user
+ * Finds the Ollama CLI and runs `ollama serve` for the app. A server the user
  * started (or one set with OLLAMA_URL) is used as it is and never stopped by the app.
  */
 export function createOllama({ env = process.env, platform = process.platform, spawnProcess = spawn, fetchImpl = fetch, find = findOllama, exists = isFile, removeDir = (dir) => rmSync(dir, { recursive: true, force: true }), pollMs = 500, attempts = 40, settleMs = 2000 } = {}) {
@@ -28,12 +28,13 @@ export function createOllama({ env = process.env, platform = process.platform, s
   let installing;
   let uninstalling;
   let installer;
+  let stopped = false;
   const running = () => fetchImpl(`${url}/api/version`, { signal: AbortSignal.timeout(2000) }).then((response) => response.ok, () => false);
 
   async function launch() {
     if (await running()) return true;
     const file = find(env, platform);
-    if (!file || env.OLLAMA_URL) return false;
+    if (stopped || !file || env.OLLAMA_URL) return false;
     if (!child) {
       const proc = spawnProcess(file, ['serve'], { env: agentEnv(env), windowsHide: true, stdio: 'ignore' });
       child = proc;
@@ -153,6 +154,7 @@ export function createOllama({ env = process.env, platform = process.platform, s
 
   return {
     async status() {
+      await starting?.catch(() => {});
       return { installed: !!find(env, platform), running: await running(), managed: !env.OLLAMA_URL, installMethod: platform === 'win32' ? 'winget' : 'download' };
     },
     install,
@@ -162,6 +164,6 @@ export function createOllama({ env = process.env, platform = process.platform, s
       starting ??= launch().finally(() => { starting = undefined; });
       return starting;
     },
-    stop() { child?.kill(); child = undefined; installer?.kill(); },
+    stop() { stopped = true; child?.kill(); child = undefined; installer?.kill(); },
   };
 }

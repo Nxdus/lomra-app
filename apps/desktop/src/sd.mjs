@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, win32 } from 'node:path';
 import { agentEnv } from './agents.mjs';
@@ -9,10 +9,9 @@ import { createDownloadQueue, downloadFile, extractZip, listParts, partBytes, re
 import { namedFewStep, readCheckpoint } from './sd-header.mjs';
 import { editDimensions, sdInput } from './sd-input.mjs';
 import { checkpointSample, localModelId, newLocalModelId, readLocalCheckpoint, scanCheckpoints, validLocalRecord } from './sd-local.mjs';
-import { aspectRatioOf, customModelId, defaultSdModel, encodeHfPath, hfFilePattern, hfRepoPattern, parseHuggingFace, sdDimensions, sdEngineUrl, sdEngines, sdModelUrl, sdModels, sdRelease } from './sd-models.mjs';
+import { installSdEngine, sdEngineFiles } from './sd-engine.mjs';
+import { aspectRatioOf, customModelId, defaultSdModel, encodeHfPath, hfFilePattern, hfRepoPattern, parseHuggingFace, sdDimensions, sdEngines, sdModelUrl, sdModels } from './sd-models.mjs';
 import { compatibleSdProfiles, findSdProfile, publicSdProfile, resolveSdProfile, sdProfiles } from './sd-profiles.mjs';
-
-const binaryName = (platform) => platform === 'win32' ? 'sd-cli.exe' : 'sd-cli';
 
 const failure = (cause) => /ENOSPC/.test(String(cause?.code ?? cause)) ? 'There is not enough disk space.'
   : cause instanceof Error && /^(The |Could not |There |This |That )/.test(cause.message) ? cause.message
@@ -36,9 +35,8 @@ export function engineError(output) {
  */
 export function createSd({ dir, platform = process.platform, arch = process.arch, env = process.env, fetchImpl = fetch, spawnProcess = spawn, extract = extractZip, models = sdModels, profiles = sdProfiles, engines = sdEngines, gpuQueue = createGpuQueue(), gpuMemory = async () => 0 } = {}) {
   const engine = engines[`${platform}-${arch}`];
-  const engineRoot = join(dir, 'engine');
-  const engineDir = join(engineRoot, sdRelease);
-  const exe = join(engineDir, binaryName(platform));
+  const engineFiles = sdEngineFiles(dir, platform);
+  const { engineRoot, engineDir, exe } = engineFiles;
   const customDir = join(dir, 'custom');
   const localDir = join(dir, 'local');
   const presetIds = models.filter((model) => model.sample).map((model) => model.id);
@@ -214,21 +212,7 @@ export function createSd({ dir, platform = process.platform, arch = process.arch
       state.stage = 'engine';
       state.received = 0;
       state.total = engine.bytes;
-      const zip = join(engineRoot, engine.asset);
-      await downloadFile(fetchImpl, sdEngineUrl(engine), zip, { sha256: engine.sha256, signal, onBytes: (n) => { state.received += n; } });
-      const unpack = join(engineRoot, 'unpack');
-      rmSync(unpack, { recursive: true, force: true });
-      mkdirSync(unpack, { recursive: true });
-      try {
-        await extract(zip, unpack, { platform, env, spawnProcess }, 'the image engine');
-        if (!existsSync(join(unpack, binaryName(platform)))) throw new Error('Could not unpack the image engine.');
-        if (platform !== 'win32') chmodSync(join(unpack, binaryName(platform)), 0o755);
-        rmSync(engineDir, { recursive: true, force: true });
-        renameSync(unpack, engineDir);
-      } finally {
-        rmSync(unpack, { recursive: true, force: true });
-        rmSync(zip, { force: true });
-      }
+      await installSdEngine(engine, engineFiles, { fetchImpl, extract, platform, env, spawnProcess, signal, onBytes: (n) => { state.received += n; }, label: 'the image engine' });
     }
     if (!model.local && !existsSync(modelFile(model))) {
       if (model.custom) {

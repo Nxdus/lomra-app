@@ -60,6 +60,14 @@ test("offers Google Pics and Google Vids in their desktop categories without API
   }
 });
 
+test("offers the installed local video model in Video without an API key", () => {
+  const model = { id: "local-video/wan-2.2-ti2v-5b", name: "Wan 2.2 5B" };
+  const input = { ...baseInput, category: "video" as const, selectedProviderId: "local-video/", localVideoModels: [model] };
+  assert.deepEqual(resolveAddModelOptions(input).availableOptions, [model]);
+  assert.equal(modelApiKeyProvider(`video:${model.id}`), undefined);
+  assert.equal(resolveAddModelOptions({ ...input, localVideoModels: [] }).providerOptions.some(({ id }) => id === "local-video/"), false);
+});
+
 test("offers Google Flow for video when the Flow bridge is available", () => {
   const input = { ...baseInput, category: "video" as const, flowAvailable: true, selectedProviderId: googleFlowModel };
   assert.deepEqual(resolveAddModelOptions(input).availableOptions, [{ id: googleFlowModel, name: "Google Flow" }]);

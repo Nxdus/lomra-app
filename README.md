@@ -100,7 +100,7 @@
     <td width="50%" align="center" valign="top">
       <a href="docs/demos/local-models.webp"><picture><source srcset="docs/demos/local-models.webp" type="image/webp"><img src="docs/demos/local-models.poster.jpg" width="420" alt="Connect to Ollama, download and remove a chat model, and browse local image and 3D models."></picture></a>
       <p><strong>Manage local models</strong><br>
-      In <strong>Settings → Local models</strong>, download or remove models for chat, image generation, and image-to-3D. Run Ollama on this computer or connect to another machine. Local image-to-3D requires Windows x64 (Linux x64 is untested) and an NVIDIA GPU with at least 6 GB of VRAM.</p>
+      In <strong>Settings → Local models</strong>, download or remove models for chat, image generation, video generation, and image-to-3D. Run Ollama on this computer or connect to another machine. Local image-to-3D requires Windows x64 (Linux x64 is untested) and an NVIDIA GPU with at least 6 GB of VRAM.</p>
     </td>
   </tr>
   <tr>

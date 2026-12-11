@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRightIcon, DownloadIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
+import { LocalModelSearchInput } from "@/components/local-model-search-input";
 import { localModelSize } from "@/components/ollama-settings";
-import { Tip } from "@/components/tip";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { desktopLocal3d, type Local3dStatus, type Local3dVariant } from "@/lib/desktop";
@@ -167,17 +166,12 @@ export function Local3dHuggingFace({ status, onDownload }: { status: Local3dStat
 
   return <section aria-label="Add a 3D model from Hugging Face" className="flex flex-col gap-2">
     {picked && <Local3dDownloadDialog repo={picked} status={status} onClose={() => { setPicked(null); input.current?.focus(); }} onDownload={onDownload} />}
-    <p className="text-xs text-muted-foreground">Add a Hunyuan3D model from Hugging Face, such as another version of Hunyuan3D 2 or a fine-tune.</p>
     <form ref={searchBar} onSubmit={(event) => { event.preventDefault(); if (!loading && found.length) pick(found[0].id); }}>
       <Combobox items={found.map((item) => item.id)} filter={null} value={null} open={open} onOpenChange={setOpen} inputValue={query}
         onInputValueChange={(text, { reason }) => { if (reason === "input-change") change(text); }}
         onValueChange={(value) => { if (typeof value === "string") pick(value); }}>
-        <ComboboxInput ref={input} className="h-11" showTrigger={false} placeholder="Search Hugging Face or paste a link" aria-label="Hugging Face 3D model to download" autoComplete="off" spellCheck={false} maxLength={1800}>
-          <InputGroupAddon align="inline-end">
-            <Tip label="Choose a version to download"><InputGroupButton type="submit" size="icon-sm" aria-label="Choose a version to download" disabled={loading || !found.length}><DownloadIcon aria-hidden="true" /></InputGroupButton></Tip>
-          </InputGroupAddon>
-        </ComboboxInput>
-        <ComboboxContent anchor={searchBar} side="top">
+        <LocalModelSearchInput input={input} query={query} onClear={() => { change(""); setOpen(false); }} />
+        <ComboboxContent anchor={searchBar}>
           <ComboboxEmpty className="px-3">{message}</ComboboxEmpty>
           <ComboboxList className="space-y-0.5">{(id: string) => {
             const item = found.find((entry) => entry.id === id);

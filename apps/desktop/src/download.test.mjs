@@ -80,6 +80,18 @@ test('a connection dropped in the middle continues with a Range request', async 
   expectDone(download);
 });
 
+test('bounded ranges continue an unfinished download and verify the whole file', async () => {
+  const download = await setUp((request, response) => {
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range);
+    const last = Math.min(Number(end), body.length - 1);
+    response.writeHead(206, { 'content-range': `bytes ${start}-${last}/${body.length}` }).end(body.subarray(Number(start), last + 1));
+  });
+  writeFileSync(download.part, body.subarray(0, 25_000));
+  await download.run({ chunkBytes: 100_000 });
+  expect(download.requests.map(({ range }) => range)).toEqual(['bytes=25000-124999', 'bytes=125000-224999', 'bytes=225000-324999']);
+  expectDone(download);
+});
+
 test('a connection that keeps dropping gives up, keeps the part, and the next call continues it', async () => {
   let broken = true;
   const download = await setUp((request, response) => broken ? sendCut(request, response, body, half) : false);

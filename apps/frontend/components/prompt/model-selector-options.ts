@@ -1,7 +1,7 @@
 import type { KeyedProvider } from "@/components/api-provider";
 import { googleFlowModel, googlePicsModel, googleVidsModel, workspaceMediaName } from "@/lib/workspace-media";
 import { localAgentModel } from "./agent-chat";
-import { isBrowserModel, isLocal3dModel, isOllamaModel, isSdModel, modelProvider } from "./generation";
+import { isBrowserModel, isLocal3dModel, isLocalVideoModel, isOllamaModel, isSdModel, localVideoPrefix, modelProvider } from "./generation";
 
 export type ModelCategory = "llm" | "picture" | "video" | "3d";
 export type CatalogStatus = "loading" | "ready" | "error";
@@ -21,7 +21,7 @@ export function modelApiKeyProvider(value: string): KeyedProvider | undefined {
   const model = value.slice(separator + 1);
   if (category === "llm") return isOllamaModel(model) || localAgentModel(model) ? undefined : modelProvider(model);
   if (category === "3d") return isLocal3dModel(model) ? undefined : "fal";
-  if ((category === "picture" || category === "video") && !isBrowserModel(model) && !isSdModel(model)) return modelProvider(model);
+  if ((category === "picture" || category === "video") && !isBrowserModel(model) && !isSdModel(model) && !isLocalVideoModel(model)) return modelProvider(model);
 }
 
 export function resolveAddModelOptions(input: {
@@ -44,6 +44,7 @@ export function resolveAddModelOptions(input: {
   local3dSupported?: boolean;
   local3dPrefix?: string;
   local3dInstalledModels?: CatalogModel[];
+  localVideoModels?: CatalogModel[];
   browserAvailable: boolean;
   browserImageModel: string;
   geminiAvailable: boolean;
@@ -75,6 +76,7 @@ export function resolveAddModelOptions(input: {
   const local3dPrefix = input.local3dPrefix ?? "";
   const local3dInstalled = input.local3dInstalledModels ?? [];
   const local3dOptions = category === "3d" && input.local3dSupported ? local3dInstalled.filter(isAvailable) : [];
+  const localVideo = category === "video" ? (input.localVideoModels ?? []).filter(isAvailable) : [];
 
   const browserOptions = category === "picture" && input.browserAvailable
     ? [{ id: input.browserImageModel, name: "Create image" }].filter(isAvailable)
@@ -106,6 +108,7 @@ export function resolveAddModelOptions(input: {
     ...(local3dOptions.length > 0
       ? [{ id: local3dPrefix, name: "3D models" }]
       : []),
+    ...(localVideo.length ? [{ id: localVideoPrefix, name: "Local video" }] : []),
     ...(browserOptions.length > 0 ? [{ id: browserProvider, name: browserProvider }] : []),
     ...(geminiOptions.length > 0 ? [{ id: geminiProvider, name: geminiProvider }] : []),
     ...workspaceOptions,
@@ -123,7 +126,9 @@ export function resolveAddModelOptions(input: {
   const selectedGemini = (category === "picture" || category === "video") && input.geminiAvailable && activeId === geminiProvider;
 
   const workspaceOption = workspaceOptions.find(({ id }) => id === activeId);
-  const availableOptions: CatalogModel[] = workspaceOption
+  const availableOptions: CatalogModel[] = activeId === localVideoPrefix
+    ? localVideo
+    : workspaceOption
     ? [workspaceOption]
     : selectedBrowser
     ? browserOptions

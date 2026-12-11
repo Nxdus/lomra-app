@@ -20,6 +20,7 @@ import { createSd } from './sd.mjs';
 import { validLocalPick } from './sd-local.mjs';
 import { createPictureAi } from './picture-ai.mjs';
 import { createLocal3d, nvidiaMemory } from './local3d.mjs';
+import { createLocalVideo } from './local-video.mjs';
 import { createToolBridge, toolConfig } from './tool-bridge.mjs';
 import { generateBrowserImage } from './browser-image.mjs';
 import { generateGeminiMedia } from './browser-gemini.mjs';
@@ -38,7 +39,7 @@ let appOrigin;
 let mainWindow;
 let quitting = false;
 const ollama = createOllama();
-// Local pictures and local 3D share one graphics card: one run at a time, after an Ollama on this computer has let go of its models.
+// Local generation takes turns on the graphics card after Ollama has let go of its models.
 const gpuQueue = createGpuQueue({ prepare: (signal) => unloadOllama({ workspace: workspaceDir(), signal }) });
 const updates = createUpdates({ currentVersion: app.getVersion(), isPackaged: app.isPackaged });
 let updateController = null;
@@ -58,6 +59,8 @@ const local3dDir = () => {
   return dir;
 };
 const local3d = () => local3dInstance ??= createLocal3d({ dir: local3dDir(), gpuQueue });
+let localVideoInstance;
+const localVideo = () => localVideoInstance ??= createLocalVideo({ dir: join(app.getPath('userData'), 'local-video'), gpuQueue });
 
 if (!app.requestSingleInstanceLock()) app.quit();
 configureAccessibility(app);
@@ -407,6 +410,26 @@ ipcMain.handle('picture:run', async (event, runId, input) => {
 ipcMain.on('picture:cancel', (event, runId) => { if (trusted(event) && typeof runId === 'string') pictureAi().cancel(runId); });
 
 // Joining the clips of a storyboard into one video. The app asks before downloading ffmpeg; the renderer sends clip bytes only, never a path or a command.
+for (const method of ['status', 'install', 'cancelInstall', 'remove']) {
+  ipcMain.handle(`localVideo:${method}`, async (event, id) => {
+    if (!trusted(event)) throw new Error('Untrusted sender');
+    if (method === 'status' || method === 'install') await localVideo().probe();
+    return localVideo()[method](id);
+  });
+}
+ipcMain.handle('localVideo:search', async (event, query) => {
+  if (!trusted(event)) throw new Error('Untrusted sender');
+  try { return { result: await localVideo().search(query) }; }
+  catch (cause) { return { error: cause instanceof Error ? cause.message : 'Could not reach Hugging Face. Try again.' }; }
+});
+ipcMain.handle('localVideo:generate', (event, runId, input) => {
+  if (!trusted(event)) throw new Error('Untrusted sender');
+  return localVideo().generate(runId, input, (progress) => {
+    if (!event.sender.isDestroyed()) event.sender.send('localVideo:progress', { runId, ...progress });
+  });
+});
+ipcMain.on('localVideo:cancel', (event, runId) => { if (trusted(event) && typeof runId === 'string') localVideo().cancel(runId); });
+
 ipcMain.handle('video:status', (event) => { if (!trusted(event)) throw new Error('Untrusted sender'); return ffmpeg().status(); });
 ipcMain.handle('video:download', (event) => { if (!trusted(event)) throw new Error('Untrusted sender'); return ffmpeg().download(); });
 ipcMain.handle('video:cancelDownload', (event) => { if (!trusted(event)) throw new Error('Untrusted sender'); ffmpeg().cancelDownload(); });
@@ -519,6 +542,7 @@ async function smokeVoice(url) {
 app.whenReady().then(async () => {
   try {
     enableAccessibility(app);
+    void ollama.start().catch((error) => console.warn('Could not start Ollama:', error));
     toolPort = await toolBridge.listen();
     bridgeToken = toolBridge.issue('cli');
     bridgeDiscovery = createBridgeDiscovery({ dir: app.getPath('userData'), workspace: workspaceDir(), version: app.getVersion() });
@@ -581,6 +605,6 @@ app.on('before-quit', () => {
   server?.kill();
   whisper?.kill();
   ollama.stop();
-  sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); ffmpegInstance?.stop();
+  sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); localVideoInstance?.stop(); ffmpegInstance?.stop();
 });
-process.on('exit', () => { if (!quitting) { bridgeDiscovery?.cleanup(); server?.kill(); whisper?.kill(); ollama.stop(); sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); ffmpegInstance?.stop(); } });
+process.on('exit', () => { if (!quitting) { bridgeDiscovery?.cleanup(); server?.kill(); whisper?.kill(); ollama.stop(); sdInstance?.stop(); pictureAiInstance?.stop(); local3dInstance?.stop(); localVideoInstance?.stop(); ffmpegInstance?.stop(); } });

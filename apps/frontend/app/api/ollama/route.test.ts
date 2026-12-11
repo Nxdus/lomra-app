@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GET, POST } from "./route";
 import { POST as providers } from "../providers/route";
+import { localOptionsId } from "../../../lib/local-model-options";
 
 test("Ollama routes list models, stream installs and proxy chat without a key", async () => {
   const originalFetch = globalThis.fetch;
@@ -46,14 +47,19 @@ test("Ollama routes list models, stream installs and proxy chat without a key", 
     assert.equal(calls.length, before + 1);
     assert.equal(calls.at(-1)?.url, "http://127.0.0.1:11434/v1/chat/completions");
     assert.deepEqual(calls.at(-1)?.body, { model: "qwen3:4b", messages: input, stream: true });
+    await mkdir(join(dir, "settings"), { recursive: true });
+    const options = { temperature: 0.3, top_p: 0.9, max_tokens: 512, seed: 42 };
+    await writeFile(join(dir, "settings", `${await localOptionsId("ollama", "qwen3:4b")}.json`), JSON.stringify(options));
+    await chat({ provider: "ollama", action: "chat", model: "ollama/qwen3:4b", input });
+    assert.deepEqual(calls.at(-1)?.body, { model: "qwen3:4b", messages: input, stream: true, ...options });
     await chat({ provider: "ollama", action: "route", model: "ollama/qwen3:4b", input });
-    const routed = calls.at(-1)?.body as { tools?: unknown[]; tool_choice?: string; provider?: unknown };
+    const routed = calls.at(-1)?.body as typeof options & { tools?: unknown[]; tool_choice?: string; provider?: unknown };
     assert.equal(routed.tool_choice, "auto");
     assert.ok(routed.tools?.length);
     assert.equal(routed.provider, undefined);
+    assert.equal(routed.seed, options.seed);
 
     // A server on another computer, saved in Settings, is used for both listing and chat.
-    await mkdir(join(dir, "settings"), { recursive: true });
     await writeFile(join(dir, "settings", "ollama-url.json"), JSON.stringify("http://192.168.1.20:11434"));
     await GET();
     assert.equal(calls.at(-1)?.url.startsWith("http://192.168.1.20:11434/api/"), true);

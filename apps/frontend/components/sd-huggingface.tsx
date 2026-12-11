@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DownloadIcon } from "lucide-react";
+import { LocalModelSearchInput } from "@/components/local-model-search-input";
 import { localModelSize } from "@/components/ollama-settings";
 import { SdDownloadDialog, type SdRepo } from "@/components/sd-download-dialog";
-import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
-import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
 import { useSdFiles } from "@/hooks/use-sd-files";
 import { desktopSd, type SdDownloadRequest, type SdStatus } from "@/lib/desktop";
 
@@ -104,12 +102,8 @@ export function SdHuggingFace({ status, onDownload, initialQuery = "" }: {
       <Combobox items={found.map((item) => item.id)} filter={null} value={null} open={open} onOpenChange={setOpen} inputValue={query}
         onInputValueChange={(text, { reason }) => { if (reason === "input-change") change(text); }}
         onValueChange={(value) => { if (typeof value === "string") pick(value); }}>
-        <ComboboxInput ref={input} className="h-11" showTrigger={false} placeholder="Search Hugging Face or paste a link" aria-label="Hugging Face model to download" autoComplete="off" spellCheck={false} maxLength={1800}>
-          <InputGroupAddon align="inline-end">
-            <Tip label="Choose a version to download"><InputGroupButton type="submit" size="icon-sm" aria-label="Choose a version to download" disabled={loading || !found.length}><DownloadIcon aria-hidden="true" /></InputGroupButton></Tip>
-          </InputGroupAddon>
-        </ComboboxInput>
-        <ComboboxContent anchor={searchBar} side="top">
+        <LocalModelSearchInput input={input} query={query} onClear={() => { change(""); setOpen(false); }} />
+        <ComboboxContent anchor={searchBar}>
           <ComboboxEmpty className="px-3">{message}</ComboboxEmpty>
           <ComboboxList className="space-y-0.5">{(id: string) => { const item = found.find((entry) => entry.id === id); return item && <RepoOption key={id} item={item} />; }}</ComboboxList>
         </ComboboxContent>

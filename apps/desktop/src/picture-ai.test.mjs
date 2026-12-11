@@ -102,6 +102,7 @@ test('pictureAiInput validates operations, scales, image types, and output size 
   expect(pictureAiInput({ operation: 'upscale', scale: 4, image: makePng(1920, 1080) }, testModels).scale).toBe(4);
   expect(() => pictureAiInput({ operation: 'upscale', scale: 3, image: smallPng }, testModels)).toThrow('Scale must be 2 or 4');
   expect(() => pictureAiInput({ operation: 'remove-background', scale: 2, image: smallPng }, testModels)).toThrow('Scale applies only');
+  expect(() => pictureAiInput({ operation: 'remove-background', threads: 33, image: smallPng }, testModels)).toThrow('CPU threads');
   expect(() => pictureAiInput({ operation: 'other', image: smallPng }, testModels)).toThrow('Unknown picture operation');
   expect(() => pictureAiInput({ operation: 'upscale', scale: 4, image: 'C:\\secret.png' }, testModels)).toThrow('PNG, JPEG or WebP');
   // 2500 x 2500 at 4x = 10000 x 10000 > 8192 px
@@ -141,6 +142,8 @@ test('run spawns worker with clean environment, reports progress, cleans temp fi
   expect(calls[0].options.env.LOMRA_SECRET).toBeUndefined();
   expect(calls[0].options.env.ELECTRON_RUN_AS_NODE).toBe('1');
   expect(existsSync(join(dir, 'out', runId))).toBe(false);
+  await ai.run(runId, { operation: 'remove-background', image: smallPng, threads: 3 });
+  expect(calls.at(-1).args.slice(5)).toEqual(['', '3']);
 
   const hanging = make({ hang: true });
   await downloadAndWait(hanging.ai, 'bg');

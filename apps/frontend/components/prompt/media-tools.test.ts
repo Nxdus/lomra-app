@@ -86,6 +86,8 @@ test("local desktop picture tools route locally without Fal, report progress, ho
     cancel: (runId: string) => { cancelled = runId; },
   };
   Object.assign(globalThis, { window: { lomra: { picture } } });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json([{ id: "local-options-picture-realesrgan-x4v3", value: { threads: 3 } }])) as typeof fetch;
   const providerMustNotRun: Parameters<typeof generate>[1] = async () => { throw new Error("Must not call Fal"); };
   try {
     const statuses: string[] = [];
@@ -97,6 +99,7 @@ test("local desktop picture tools route locally without Fal, report progress, ho
     const upTask: Generation = { id: "22222222-2222-2222-2222-222222222222", category: "picture", prompt: "upscale", model: mediaToolModel({ name: "upscale_image", image_index: 0, scale: 4 }, "realesrgan-x4v3"), status: "Waiting", mediaTool: { name: "upscale_image", image_index: 0, scale: 4 } };
     const up = await generate(upTask, providerMustNotRun, new AbortController().signal, (c) => { if (c.status) statuses.push(c.status); }, undefined, ["data:image/png;base64,YQ=="]);
     assert.deepEqual(up, [{ url: "data:image/png;base64,b3V0", name: "Upscaled 4x", kind: "image" }]);
+    assert.deepEqual(calls[1], [upTask.id, { operation: "upscale", scale: 4, image: "data:image/png;base64,YQ==", threads: 3 }]);
     assert.ok(statuses.includes("Generating · Upscaling locally 1/2"));
     assert.equal(progress, undefined);
 
@@ -110,6 +113,7 @@ test("local desktop picture tools route locally without Fal, report progress, ho
     await assert.rejects(generate(upTask, providerMustNotRun, controller.signal, () => {}, undefined, ["data:image/png;base64,YQ=="]), /Stopped/);
     assert.equal(cancelled, upTask.id);
   } finally {
+    globalThis.fetch = originalFetch;
     delete (globalThis as { window?: unknown }).window;
   }
 });
