@@ -13,7 +13,7 @@ const archives = [
   { name: `ComfyUI-FramePackWrapper-${framepackCommit}`, url: `https://codeload.github.com/kijai/ComfyUI-FramePackWrapper/zip/${framepackCommit}`, sha256: 'f41d8f60eee1dd8a6bdf311803e0b75457caef614f639a9b0f0f3837f3404a54' },
 ];
 const packages = [
-  'accelerate==1.10.1', 'diffusers==0.38.0', 'transformers==5.10.0', 'tokenizers==0.22.1', 'safetensors==0.8.0',
+  'accelerate==1.10.1', 'diffusers==0.38.0', 'transformers==5.10.2', 'tokenizers==0.22.1', 'safetensors==0.8.0',
   'numpy==2.2.6', 'Pillow==13.0.0', 'scipy==1.15.3', 'sentencepiece==0.2.1', 'einops==0.8.1', 'torchsde==0.2.6',
   'aiohttp==3.14.5', 'PyYAML==6.0.2', 'psutil==7.1.0', 'tqdm==4.67.1', 'av==15.1.0', 'kornia==0.8.1',
   'alembic==1.16.5', 'SQLAlchemy==2.0.43', 'pydantic-settings==2.11.0',
