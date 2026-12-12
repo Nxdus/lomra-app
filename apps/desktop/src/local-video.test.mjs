@@ -1,13 +1,59 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createGpuQueue } from './gpu-queue.mjs';
 import { localVideoModels } from './local-video-models.mjs';
+import { videoPython } from './local-video-python.mjs';
 import { createLocalVideo } from './local-video.mjs';
 import { searchVideoModels } from './local-video-search.mjs';
 import { sdEngineFiles } from './sd-engine.mjs';
+
+test('the Python video runtime upgrades an existing environment and retries failed verification', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lomra-video-upgrade-test-'));
+  const root = join(dir, 'python-video-v1');
+  const legacyMarker = join(root, 'ready');
+  const files = [
+    'uv.exe', 'ready', 'venv/Scripts/python.exe',
+    'ComfyUI-265adad858e1f31b66cd3523a02b16f5d34ced52/nodes.py',
+    'ComfyUI-FramePackWrapper-a0eeaa6993e835e158062cfa1c436a19ab332b2c/__init__.py',
+  ];
+  let failCheck = true;
+  const calls = [];
+  const runtime = videoPython({
+    dir, platform: 'win32', arch: 'x64', env: {},
+    spawnProcess(exe, args) {
+      calls.push(args);
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('exit', failCheck && exe.endsWith('python.exe') ? 1 : 0));
+      return child;
+    },
+  });
+  try {
+    for (const file of files) {
+      const path = join(root, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+    }
+    const signal = new AbortController().signal;
+    expect(runtime.ready()).toBe(false);
+    await expect(runtime.install(signal)).rejects.toThrow('Could not set up the video runtime');
+    expect(runtime.ready()).toBe(false);
+    expect(existsSync(legacyMarker)).toBe(false);
+    failCheck = false;
+    await runtime.install(signal);
+    expect(runtime.ready()).toBe(true);
+    expect(calls.map((args) => args.slice(0, 2))).toEqual([
+      ['pip', 'install'], ['pip', 'install'], ['pip', 'check'], ['-I', '-c'],
+      ['pip', 'install'], ['pip', 'install'], ['pip', 'check'], ['-I', '-c'],
+    ]);
+    await runtime.install(signal);
+    expect(calls).toHaveLength(8);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('Hugging Face search covers both kinds of video models and only matches known local presets', async () => {
   const filters = [];
