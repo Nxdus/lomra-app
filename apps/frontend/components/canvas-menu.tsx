@@ -189,7 +189,7 @@ export function CanvasMenu({ canvasId, history, onHistory, onNew, onOpen, onDele
                     <span className="truncate text-xs font-normal text-muted-foreground">{item.date !== undefined && `${new Date(item.date).toLocaleString()} · `}{item.count} {item.count === 1 ? "file" : "files"}</span>
                   </span>
                 </Button>
-                <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
+                <div className={cn("absolute right-1.5 top-1/2 -translate-y-1/2", offset !== undefined && "invisible")}>
                   <DropdownMenu onOpenChange={(next) => { if (next) clearTimeout(openTimer.current); }}>
                     <Tip label={`Actions for ${nameOf(item.id)}`}>
                       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className="size-7 rounded-lg" disabled={!ready || busy} aria-label={`Actions for ${nameOf(item.id)}`} />}>
