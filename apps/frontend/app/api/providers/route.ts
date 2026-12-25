@@ -1,4 +1,5 @@
 import { chatCompletion } from "./chat-stream";
+import { createFalClient } from "@fal-ai/client";
 import { falErrorMessage, providerErrorDetail } from "./provider-error";
 import { MAX_MEDIA_BYTES, MAX_MEDIA_ITEMS, textMediaParts, type MediaPart } from "@/components/prompt/media";
 import { GOOGLE_API, GOOGLE_MODEL_PREFIX, GEMINI_MODEL, OMNI_MODEL, VEO_MODEL, geminiImageRequest, geminiImageResponse, googleModels, googleTools, omniFileId, omniRequest, veoOperation } from "./google";
@@ -6,6 +7,9 @@ import { generationPlan, generationTools, routingInstruction } from "./generatio
 import { sameOrigin } from "../same-origin";
 import { usd } from "../models/price";
 import { OLLAMA_OFFLINE, OLLAMA_PREFIX, ollamaCapabilities, ollamaErrorMessage, ollamaOptions, ollamaUrl, validOllamaName } from "../ollama/ollama";
+
+const tripoViews = ["front_image_url", "left_image_url", "back_image_url", "right_image_url"];
+const inlineImage = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
 
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -33,6 +37,7 @@ export async function POST(request: Request) {
   const google = provider === "google";
   let url: string;
   let payload: unknown;
+  const tripoUploads: { field: string; mime: string; base64: string }[] = [];
   let omni = false;
   let geminiImage = false;
   if (action === "usage" || (action === "credits" && google)) {
@@ -159,6 +164,18 @@ export async function POST(request: Request) {
         payload = { prompt: prompt.trim(), duration, output_format: "fbx" };
       } else {
         payload = input;
+        if (model === "tripo3d/tripo/v2.5/multiview-to-3d") {
+          let bytes = 0;
+          for (const field of tripoViews) {
+            const value = input[field];
+            if (typeof value !== "string" || !value.startsWith("data:")) continue;
+            const match = inlineImage.exec(value);
+            if (!match || match[2].length % 4 !== 0) return json({ message: "Invalid Tripo reference image" }, 400);
+            bytes += Buffer.byteLength(match[2], "base64");
+            if (bytes > MAX_MEDIA_BYTES) return json({ message: "Tripo reference images exceed 20 MB total" }, 400);
+            tripoUploads.push({ field, mime: match[1], base64: match[2] });
+          }
+        }
       }
     } else if (provider === "fal" && (action === "status" || action === "result" || action === "cancel")) {
       if (typeof requestId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(requestId)) {
@@ -170,6 +187,19 @@ export async function POST(request: Request) {
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(action === "image" ? 180_000 : local || (omni && action === "video") ? 300_000 : 60_000)]);
   try {
+    if (tripoUploads.length) {
+      const fal = createFalClient({ credentials: key });
+      try {
+        const uploaded = await Promise.all(tripoUploads.map(async ({ field, mime, base64 }) => {
+          const file = new File([Buffer.from(base64, "base64")], `${field}.${mime.split("/")[1]}`, { type: mime });
+          return [field, await fal.storage.upload(file)] as const;
+        }));
+        payload = { ...input, ...Object.fromEntries(uploaded) };
+      } catch {
+        return json({ message: "Fal could not upload the Tripo reference images" }, 502);
+      }
+      if (signal.aborted) return json({ message: "Provider request timed out" }, 504);
+    }
     const usageUrl = url;
     let total = 0;
     const cursors = new Set<string>();
